@@ -7,7 +7,7 @@
   "name": "Showcase Studio",
   "version": "v0.5.0",
   "developer": "Showcase Studio",
-  "description": "Experimental internal showcase recorder for externally played macros. Video and audio passes.",
+  "description": "Offline showcase recorder with configurable video rendering, separate audio capture, and FFmpeg merging.",
   "settings": {
     "preset": {
       "name": "Preset (0=1080p60, 1=4K60, 2=4K120, 3=custom)",
