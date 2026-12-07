@@ -1,22 +1,102 @@
 {
   "geode": "5.10.1",
-  "gd": {"win": "2.2081"},
+  "gd": {
+    "win": "2.2081"
+  },
   "id": "showcase.studio",
   "name": "Showcase Studio",
-  "version": "v0.1.0",
+  "version": "v0.2.0",
   "developer": "Showcase Studio",
   "description": "Experimental internal showcase recorder for externally played macros. Video and audio passes.",
   "settings": {
-    "preset": {"name":"Preset (0=1080p60, 1=4K60, 2=4K120, 3=custom)","type":"int","default":2,"min":0,"max":3},
-    "width": {"name":"Custom width","type":"int","default":3840,"min":640,"max":7680},
-    "height": {"name":"Custom height","type":"int","default":2160,"min":360,"max":4320},
-    "fps": {"name":"Custom FPS","type":"int","default":120,"min":30,"max":240},
-    "encoder": {"name":"Custom encoder (0=HEVC NVENC, 1=H264 NVENC, 2=x264, 3=FFV1)","type":"int","default":0,"min":0,"max":3},
-    "quality": {"name":"Custom CQ / CRF","type":"int","default":15,"min":0,"max":35},
-    "tail": {"name":"End tail (seconds)","type":"int","default":5,"min":0,"max":10},
-    "hide-hud": {"name":"Hide gameplay HUD (may hide UI triggers)","type":"bool","default":false},
-    "hide-audio-graphics": {"name":"Hide PlayLayer during audio pass","type":"bool","default":true},
-    "auto-merge": {"name":"Merge completed matching passes automatically","type":"bool","default":true},
-    "ffmpeg": {"name":"FFmpeg executable (absolute path recommended)","type":"string","default":"ffmpeg.exe"}
+    "preset": {
+      "name": "Preset (0=1080p60, 1=4K60, 2=4K120, 3=custom)",
+      "type": "int",
+      "default": 2,
+      "min": 0,
+      "max": 3,
+      "requires-restart": false,
+      "description": "Presets override custom values. Select Custom (3) or use the Showcase Studio menu to apply custom values."
+    },
+    "width": {
+      "name": "Custom width",
+      "type": "int",
+      "default": 3840,
+      "min": 640,
+      "max": 7680,
+      "requires-restart": false
+    },
+    "height": {
+      "name": "Custom height",
+      "type": "int",
+      "default": 2160,
+      "min": 360,
+      "max": 4320,
+      "requires-restart": false
+    },
+    "fps": {
+      "name": "Custom FPS",
+      "type": "int",
+      "default": 120,
+      "min": 30,
+      "max": 240,
+      "requires-restart": false
+    },
+    "encoder": {
+      "name": "Custom encoder (0=HEVC NVENC, 1=H264 NVENC, 2=x264, 3=FFV1)",
+      "type": "int",
+      "default": 0,
+      "min": 0,
+      "max": 3,
+      "requires-restart": false
+    },
+    "quality": {
+      "name": "Custom CQ / CRF",
+      "type": "int",
+      "default": 15,
+      "min": 0,
+      "max": 35,
+      "requires-restart": false
+    },
+    "tail": {
+      "name": "End tail (seconds)",
+      "type": "int",
+      "default": 5,
+      "min": 0,
+      "max": 10,
+      "requires-restart": false
+    },
+    "hide-hud": {
+      "name": "Hide gameplay HUD (may hide UI triggers)",
+      "type": "bool",
+      "default": false,
+      "requires-restart": false
+    },
+    "hide-audio-graphics": {
+      "name": "Hide PlayLayer during audio pass",
+      "type": "bool",
+      "default": true,
+      "requires-restart": false
+    },
+    "auto-merge": {
+      "name": "Merge completed matching passes automatically",
+      "type": "bool",
+      "default": true,
+      "requires-restart": false
+    },
+    "ffmpeg": {
+      "name": "FFmpeg executable (automatic or custom path)",
+      "type": "string",
+      "default": "ffmpeg.exe",
+      "requires-restart": false
+    },
+    "open-menu": {
+      "name": "Open Showcase Studio",
+      "type": "keybind",
+      "category": "universal",
+      "default": "F8",
+      "allow-in-text-inputs": false,
+      "requires-restart": false
+    }
   }
 }
