@@ -12,4 +12,12 @@ int main(){using namespace ss;auto c=preset(2);check(c.width==3840&&c.height==21
 }
 check(captureTick(true,true,false)&&!captureTick(true,true,true)&&!captureTick(false,true,false)&&!captureTick(true,false,false),"paused video tick policy");
 check(ignoreFocusPause(true,true,true)&&!ignoreFocusPause(true,false,true)&&!ignoreFocusPause(false,true,true)&&!ignoreFocusPause(true,true,false),"focus pause policy");
+using P=LayerPresence;
+check(layerPresence(true,true,true,false,false,false)==P::Running,"active layer");
+check(layerPresence(true,true,true,true,true,false)==P::Waiting,"pause transition");
+check(layerPresence(true,false,false,true,false,true)==P::Waiting,"paused detached layer never expires");
+check(layerPresence(true,false,false,false,false,false)==P::Waiting,"resume grace period");
+check(layerPresence(true,true,true,false,false,true)==P::Running,"same layer returns after pause");
+check(layerPresence(true,false,false,false,false,true)==P::Gone,"confirmed scene departure");
+check(layerPresence(false,false,false,true,true,false)==P::Gone,"destroyed layer cannot resume");
 std::cout<<"All core checks passed\n";}
