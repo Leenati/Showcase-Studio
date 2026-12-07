@@ -1,6 +1,11 @@
 name: Build Showcase Studio (GD 2.2081)
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a stable GitHub Release (main only)
+        type: boolean
+        default: false
   push:
     branches: [main, develop]
 permissions:
@@ -26,3 +31,28 @@ jobs:
           name: showcase-studio-win64
           path: ${{ steps.geode.outputs.build-output }}
           if-no-files-found: error
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: showcase-studio-win64
+          path: release-artifacts
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.version' mod.json)"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          notes="docs/releases/$version.md"
+          test -s "$notes"
+          mapfile -d '' files < <(find release-artifacts -type f -name '*.geode' -print0)
+          [[ "${#files[@]}" == 1 ]]
+          gh release create "$version" "${files[0]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Showcase Studio $version" --notes-file "$notes"
