@@ -15,6 +15,7 @@
 #include <Geode/modify/CCDirector.hpp>
 #include <Geode/fmod/fmod.hpp>
 #include <Windows.h>
+#include <psapi.h>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -34,6 +35,12 @@ using namespace geode::prelude;
 namespace fs=std::filesystem;
 using Clock=std::chrono::steady_clock;
 namespace ss {
+struct MemorySample {uint64_t working=0,privateBytes=0;bool valid=false;};
+static MemorySample memorySample(){
+ PROCESS_MEMORY_COUNTERS_EX counters{};counters.cb=sizeof(counters);
+ if(!K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),sizeof(counters)))return {};
+ return {uint64_t(counters.WorkingSetSize),uint64_t(counters.PrivateUsage),true};
+}
 static Config settings(){
  auto* m=Mod::get();int p=int(m->getSettingValue<int64_t>("preset"));auto c=preset(p);
  if(p==3){c.width=int(m->getSettingValue<int64_t>("width"));c.height=int(m->getSettingValue<int64_t>("height"));c.fps=int(m->getSettingValue<int64_t>("fps"));c.codec=Codec(m->getSettingValue<int64_t>("encoder"));c.quality=int(m->getSettingValue<int64_t>("quality"));}
@@ -78,8 +85,13 @@ class Target {
 public:
  bool asynchronous()const{return async;}
  size_t pendingFrames()const{return pending;}
+ uint64_t allocatedGpuBytes()const{
+  uint64_t total=0;auto imageBytes=[](int width,int height){return uint64_t(width)*height*4;};
+  if(tex)total+=imageBytes(rw,rh);if(depth)total+=imageBytes(rw,rh);if(resolveTex)total+=imageBytes(w,h);if(nativeTex)total+=imageBytes(nativeW,nativeH);
+  for(auto b:buffers)if(b)total+=bytes();return total;
+ }
  void close(){
-  if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(nativeFbo)api->delF(1,&nativeFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);if(nativeTex)glDeleteTextures(1,&nativeTex);}
+  if(api){if(delBuffers&&std::any_of(buffers.begin(),buffers.end(),[](GLuint b){return b!=0;}))delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(nativeFbo)api->delF(1,&nativeFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);if(nativeTex)glDeleteTextures(1,&nativeTex);}
   buffers={};head=pending=0;async=false;native=false;nativeFbo=nativeTex=0;nativeW=nativeH=0;temporal=TemporalAccumulator{};std::vector<unsigned char>().swap(temporalFrame);samples=1;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
  }
  void open(Config c,bool nativeCapture){
@@ -100,7 +112,7 @@ public:
     genBuffers(GLsizei(buffers.size()),buffers.data());
     for(auto b:buffers){if(!b)throw std::runtime_error("PBO allocation failed");api->bindBuffer(gl::PACK_BUFFER,b);bufferData(gl::PACK_BUFFER,std::ptrdiff_t(bytes()),nullptr,0x88E1);}
     if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("PBO allocation failed");async=true;
-   }catch(const std::exception& e){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());buffers={};async=false;for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}log::warn("Showcase: PBO unavailable, using Compatibility: {}",e.what());}
+   }catch(const std::exception& e){if(delBuffers&&std::any_of(buffers.begin(),buffers.end(),[](GLuint b){return b!=0;}))delBuffers(GLsizei(buffers.size()),buffers.data());buffers={};async=false;for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}log::warn("Showcase: PBO unavailable, using Compatibility: {}",e.what());}
   }
   api->bindBuffer(gl::PACK_BUFFER,oldPack);api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);api->bindR(gl::RENDERBUFFER,oldR);glBindTexture(GL_TEXTURE_2D,oldTex);
   if(status!=gl::COMPLETE||allocError!=GL_NO_ERROR){close();throw std::runtime_error("Offscreen framebuffer allocation failed; lower supersampling or resolution");}
@@ -195,9 +207,11 @@ struct Pass {fs::path dir,video,audio;std::string fingerprint;int id=0;double vi
 class Session {
  State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;geode::WeakRef<PlayLayer> activeRef;unsigned transitionDepth=0;bool layerWaiting=false;Clock::time_point detachedSince{};bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;int sampleIndex=0;bool shaderSafe=false,nativeSeen=false,continueUnfocused=true,encoderStarted=false;std::string nativeError;Clock::time_point endTime,started,lastStatus,lastDiskCheck;
  CCLabelBMFont* status=nullptr;uint64_t lastFrames=0;
+ MemorySample memoryBefore{},memoryPeak{},memoryAfter{};uint64_t gpuPeak=0;
+ void sampleResources(){auto sample=memorySample();if(sample.valid){memoryPeak.valid=true;memoryPeak.working=std::max(memoryPeak.working,sample.working);memoryPeak.privateBytes=std::max(memoryPeak.privateBytes,sample.privateBytes);}gpuPeak=std::max(gpuPeak,target.allocatedGpuBytes());}
  void clearStatus(){if(status){status->removeFromParent();status->release();status=nullptr;}}
  void checkDisk(){
-  if(!video()||pass.dir.empty())return;auto now=Clock::now();if(now-lastDiskCheck<std::chrono::seconds(2))return;lastDiskCheck=now;
+  if(!video()||pass.dir.empty())return;auto now=Clock::now();if(now-lastDiskCheck<std::chrono::seconds(2))return;lastDiskCheck=now;sampleResources();
   std::error_code ec;auto space=fs::space(pass.dir,ec);if(!ec&&space.available<256ull*1024*1024)throw std::runtime_error("Output disk has less than 256 MiB free; recording stopped to preserve the file");
  }
  void report(){
@@ -217,10 +231,15 @@ class Session {
   if(pass.dir.empty())return;
   try{
    std::ofstream out(pass.dir/"capture-report.txt",std::ios::app);
-   std::error_code ec;auto size=fs::file_size(pass.video,ec);auto free=fs::space(pass.dir,ec);
+   std::error_code sizeError,spaceError;auto size=fs::file_size(pass.video,sizeError);auto free=fs::space(pass.dir,spaceError);
    out<<"Status: "<<(completed?"complete":"incomplete")<<"\nReason: "<<reason<<"\nEncoder: "<<int(c.codec)<<"\nOutput: "<<c.width<<"x"<<c.height<<" @ "<<c.fps<<" fps\nFrames captured: "<<frames<<"\nFrames submitted to FFmpeg stdin: "<<sent<<"\nEncoder diagnostic: "<<(encoderStarted?encoder.diagnostic():"Recording encoder not started")<<"\nCapture mode: "<<(shaderSafe?"Native":"Offscreen")<<"\nWall seconds: "<<std::chrono::duration<double>(Clock::now()-started).count()<<"\n";
-   if(size!=uintmax_t(-1))out<<"Video file bytes: "<<size<<"\n";
-   if(!ec)out<<"Available disk bytes: "<<free.available<<"\n";
+   if(!sizeError)out<<"Video file bytes: "<<size<<"\n";
+   if(!spaceError)out<<"Available disk bytes: "<<free.available<<"\n";
+   auto memoryLine=[&](const char* label,MemorySample m){if(m.valid)out<<"GD memory "<<label<<": working set "<<m.working<<" bytes, private "<<m.privateBytes<<" bytes\n";};
+   memoryLine("before",memoryBefore);memoryLine("sampled peak",memoryPeak);memoryLine("after cleanup",memoryAfter);
+   out<<"Estimated capture-owned GPU allocation peak bytes: "<<gpuPeak<<"\n";
+   out<<"Estimated capture-owned GPU allocation after cleanup bytes: "<<target.allocatedGpuBytes()<<"\n";
+   out<<"Encoder resources released: "<<(encoder.resourcesReleased()?"yes":"no")<<"\n";
    out<<"\n";
   }catch(const std::exception& e){log::warn("Showcase: report: {}",e.what());}
  }
@@ -267,9 +286,9 @@ public:
  void arm(bool a){if(recording())stop(false);state=a?State::ArmAudio:State::ArmVideo;log::info("Showcase: {} armed; restart level",a?"audio":"video");}
  void begin(PlayLayer* layer){
   if(recording()){if(owns(layer))stop(false,"Level reset during capture");return;}if(!armed())return;
-  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;activeRef=layer;transitionDepth=0;layerWaiting=false;detachedSince={};ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;nativeSeen=false;nativeError.clear();encoderStarted=false;if(!a)pass={};started=lastStatus=Clock::now();lastDiskCheck=started-std::chrono::seconds(3);
+  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;activeRef=layer;transitionDepth=0;layerWaiting=false;detachedSince={};ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;nativeSeen=false;nativeError.clear();encoderStarted=false;if(!a)pass={};started=lastStatus=Clock::now();lastDiskCheck=started-std::chrono::seconds(3);memoryBefore=memorySample();memoryPeak=memoryBefore;memoryAfter={};gpuPeak=0;
   try{c=settings();shaderSafe=Mod::get()->getSettingValue<bool>("shader-safe");continueUnfocused=Mod::get()->getSettingValue<bool>("continue-unfocused");int id=levelId(layer);
-   if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");checkDisk();if(Mod::get()->getSettingValue<bool>("encoder-preflight")){Process probe;probe.start(exe(),encoderCheckArgs(c),pass.dir/"encoder-check.log",false);if(!probe.finish(15000))throw std::runtime_error("Encoder preflight failed: "+probe.diagnostic()+"; see encoder-check.log");}target.open(c,shaderSafe);log::info("Showcase: {} capture path, {}x{} output",shaderSafe?"native shader-safe":"offscreen",c.width,c.height);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);encoderStarted=true;}
+   if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");checkDisk();if(Mod::get()->getSettingValue<bool>("encoder-preflight")){Process probe;probe.start(exe(),encoderCheckArgs(c),pass.dir/"encoder-check.log",false);if(!probe.finish(15000))throw std::runtime_error("Encoder preflight failed: "+probe.diagnostic()+"; see encoder-check.log");}target.open(c,shaderSafe);log::info("Showcase: {} capture path, {}x{} output",shaderSafe?"native shader-safe":"offscreen",c.width,c.height);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);encoderStarted=true;sampleResources();}
    else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";for(int i=1;fs::exists(pass.audio);++i){if(i>999)throw std::runtime_error("Too many audio retries");pass.audio=pass.dir/("audio-"+std::to_string(i)+".wav");}pass.audioComplete=false;AudioTap::instance().open(pass.audio,c.music,c.effects);}
    log::info("Showcase: capture started, level {}",id);
   }catch(const std::exception& e){fail(e);}
@@ -314,17 +333,18 @@ public:
   if(hidden&&layer.data())layer->setVisible(wasVisible);hidden=false;active=nullptr;activeRef.swap(nullptr);
   if(old==State::Video){
    if(reason.empty())reason=completed?"Level completed":"Capture cancelled";
-   bool ok=false;auto captured=frames;
+   bool ok=false;auto captured=frames;sampleResources();
    try{if(encoderStarted&&!encoder.failed())target.flush(encoder);else frames-=std::min<uint64_t>(frames,target.pendingFrames());}
-   catch(const std::exception& e){reason=e.what();completed=false;notify=true;log::error("Showcase: flushing frames: {}",e.what());}
+   catch(const std::exception& e){reason+="; flushing frames: "+std::string(e.what());completed=false;notify=true;log::error("Showcase: flushing frames: {}",e.what());}
    target.close();
    try{if(encoderStarted){ok=encoder.finish();if(!ok){reason+="; "+encoder.diagnostic();notify=true;}}else encoder.abort();}
    catch(const std::exception& e){reason+="; "+std::string(e.what());encoder.abort();notify=true;}
    auto sent=encoderStarted?encoder.framesWritten():0;pass.complete=ok&&completed&&frames>0&&sent==frames;pass.videoSec=double(sent)/c.fps;
    if(completed&&!pass.complete){reason+="; capture was incomplete";notify=true;}
    log::info("Showcase: {} frames captured, {} sent, {} seconds, complete={}, reason={}",captured,sent,pass.videoSec,pass.complete,reason);
-   captureReport(reason,pass.complete,sent);
-   if(notify){geode::Notification::create("Capture stopped. Check capture-report.txt and encoder logs.",geode::NotificationIcon::Error,6.f)->show();}
+   memoryAfter=memorySample();captureReport(reason,pass.complete,sent);
+   if(notify){geode::Notification::create("Capture failed. See capture-report.txt",geode::NotificationIcon::Error,6.f)->show();}
+   else if(pass.complete){geode::Notification::create("Video saved successfully",geode::NotificationIcon::Success,3.f)->show();}
    if(pass.complete){
     try{recordHistory();}catch(const std::exception& e){log::warn("Showcase: history: {}",e.what());}
     if(Mod::get()->getSettingValue<bool>("auto-arm-audio")){state=State::ArmAudio;log::info("Showcase: audio armed; restart the same macro at normal speed");}
