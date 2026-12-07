@@ -1,9 +1,13 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/Popup.hpp>
+#include <Geode/ui/Notification.hpp>
+#include <fstream>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/loader/SettingV3.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/CCRenderTexture.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/CCDirector.hpp>
@@ -31,8 +35,10 @@ namespace ss {
 static Config settings(){
  auto* m=Mod::get();int p=int(m->getSettingValue<int64_t>("preset"));auto c=preset(p);
  if(p==3){c.width=int(m->getSettingValue<int64_t>("width"));c.height=int(m->getSettingValue<int64_t>("height"));c.fps=int(m->getSettingValue<int64_t>("fps"));c.codec=Codec(m->getSettingValue<int64_t>("encoder"));c.quality=int(m->getSettingValue<int64_t>("quality"));}
- c.tail=int(m->getSettingValue<int64_t>("tail"));c.hideHud=m->getSettingValue<bool>("hide-hud");c.hideAudio=m->getSettingValue<bool>("hide-audio-graphics");c.autoMerge=m->getSettingValue<bool>("auto-merge");c.pbo=m->getSettingValue<bool>("pbo");c.progress=m->getSettingValue<bool>("show-progress");c.supersample=int(m->getSettingValue<int64_t>("supersample"));c.nvencPreset=int(m->getSettingValue<int64_t>("nvenc-preset"));c.validate();return c;
+ c.tail=int(m->getSettingValue<int64_t>("tail"));c.hideHud=m->getSettingValue<bool>("hide-hud");c.hideAudio=m->getSettingValue<bool>("hide-audio-graphics");c.autoMerge=m->getSettingValue<bool>("auto-merge");c.pbo=m->getSettingValue<bool>("pbo");c.progress=m->getSettingValue<bool>("show-progress");c.supersample=int(m->getSettingValue<int64_t>("supersample"));c.nvencPreset=int(m->getSettingValue<int64_t>("nvenc-preset"));c.bitrate=int(m->getSettingValue<int64_t>("bitrate-mbps"));c.motionSamples=1<<std::clamp(int(m->getSettingValue<int64_t>("motion-samples")),0,4);c.shutter=int(m->getSettingValue<int64_t>("motion-shutter"));c.music=int(m->getSettingValue<int64_t>("music-volume"));c.effects=int(m->getSettingValue<int64_t>("effects-volume"));c.skipPreview=m->getSettingValue<bool>("skip-preview");c.validate();return c;
 }
+static bool offscreenVisit=false;
+static GLuint outerCaptureFbo=0;static int outerCaptureW=0,outerCaptureH=0;
 static std::wstring exe(){return fs::u8path(Mod::get()->getSettingValue<std::string>("ffmpeg")).wstring();}
 // Dynamically load modern GL entry points from the active game context, independently of GLEW linkage.
 namespace gl {
@@ -44,13 +50,14 @@ struct API {Gen genF,genR;Del delF,delR;Bind bindF,bindR,bindBuffer;TexAttach at
 };
 }
 class Target {
- std::unique_ptr<gl::API> api;GLuint fbo=0,tex=0,depth=0,resolveFbo=0,resolveTex=0;int w=0,h=0,rw=0,rh=0;
+ std::unique_ptr<gl::API> api;GLuint fbo=0,tex=0,depth=0,resolveFbo=0,resolveTex=0,nativeFbo=0,nativeTex=0;int nativeW=0,nativeH=0;int w=0,h=0,rw=0,rh=0;
  using BufferData=void(APIENTRY*)(GLenum,std::ptrdiff_t,const void*,GLenum);
  using MapBufferRange=void*(APIENTRY*)(GLenum,std::ptrdiff_t,std::ptrdiff_t,GLbitfield);
  using UnmapBuffer=GLboolean(APIENTRY*)(GLenum);
  using Blit=void(APIENTRY*)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
  gl::Gen genBuffers=nullptr;gl::Del delBuffers=nullptr;BufferData bufferData=nullptr;MapBufferRange mapBuffer=nullptr;UnmapBuffer unmapBuffer=nullptr;Blit blit=nullptr;
- std::array<GLuint,3> buffers{};size_t head=0,pending=0;bool async=false;
+ std::array<GLuint,3> buffers{};size_t head=0,pending=0;bool async=false,native=false;
+ TemporalAccumulator temporal;std::vector<unsigned char> temporalFrame;int samples=1;
  size_t bytes()const{return size_t(w)*h*4;}
  void colorTexture(GLuint& t,int width,int height){
   glGenTextures(1,&t);glBindTexture(GL_TEXTURE_2D,t);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -70,13 +77,13 @@ public:
  bool asynchronous()const{return async;}
  size_t pendingFrames()const{return pending;}
  void close(){
-  if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);}
-  buffers={};head=pending=0;async=false;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
+  if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(nativeFbo)api->delF(1,&nativeFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);if(nativeTex)glDeleteTextures(1,&nativeTex);}
+  buffers={};head=pending=0;async=false;native=false;nativeFbo=nativeTex=0;nativeW=nativeH=0;temporal=TemporalAccumulator{};std::vector<unsigned char>().swap(temporalFrame);samples=1;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
  }
- void open(Config c){
-  close();api=std::make_unique<gl::API>();w=c.width;h=c.height;rw=c.renderWidth();rh=c.renderHeight();GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);GLint maxR=0;glGetIntegerv(0x84E8,&maxR);
+ void open(Config c,bool nativeCapture){
+  close();native=nativeCapture;samples=c.samples();api=std::make_unique<gl::API>();w=c.width;h=c.height;rw=native?w:c.renderWidth();rh=native?h:c.renderHeight();GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);GLint maxR=0;glGetIntegerv(0x84E8,&maxR);
   if(rw>max||rh>max||rw>maxR||rh>maxR)throw std::runtime_error("Supersampling exceeds GPU texture or renderbuffer limit");
-  if(rw!=w||rh!=h)blit=gl::load<Blit>("glBlitFramebuffer");
+  if(native||rw!=w||rh!=h)blit=gl::load<Blit>("glBlitFramebuffer");
   GLint draw=0,read=0,oldTex=0,oldR=0,oldPack=0;glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex);glGetIntegerv(gl::RENDERBUFFER_BINDING,&oldR);glGetIntegerv(gl::PACK_BUFFER_BINDING,&oldPack);
   // Clear stale errors before checking allocation; always restore bindings below.
   for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}
@@ -85,7 +92,7 @@ public:
   auto status=api->check(gl::FRAMEBUFFER);
   if(status==gl::COMPLETE&&(rw!=w||rh!=h)){api->genF(1,&resolveFbo);api->bindF(gl::FRAMEBUFFER,resolveFbo);colorTexture(resolveTex,w,h);status=api->check(gl::FRAMEBUFFER);}
   auto allocError=glGetError();
-  if(status==gl::COMPLETE&&allocError==GL_NO_ERROR&&c.pbo){
+  if(status==gl::COMPLETE&&allocError==GL_NO_ERROR&&c.pbo&&samples==1){
    try{
     genBuffers=gl::load<gl::Gen>("glGenBuffers");delBuffers=gl::load<gl::Del>("glDeleteBuffers");bufferData=gl::load<BufferData>("glBufferData");mapBuffer=gl::load<MapBufferRange>("glMapBufferRange");unmapBuffer=gl::load<UnmapBuffer>("glUnmapBuffer");
     genBuffers(GLsizei(buffers.size()),buffers.data());
@@ -96,20 +103,60 @@ public:
   api->bindBuffer(gl::PACK_BUFFER,oldPack);api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);api->bindR(gl::RENDERBUFFER,oldR);glBindTexture(GL_TEXTURE_2D,oldTex);
   if(status!=gl::COMPLETE||allocError!=GL_NO_ERROR){close();throw std::runtime_error("Offscreen framebuffer allocation failed; lower supersampling or resolution");}
  }
- void frame(PlayLayer* layer,bool hideHud,Process& encoder){
+ void frame(PlayLayer* layer,bool hideHud,Process& encoder,bool lastSample=true){
   if(async&&pending==buffers.size())collect(encoder);
-  std::vector<unsigned char> pixels;if(!async)pixels=encoder.acquire(bytes());
+  std::vector<unsigned char> pixels;if(!async){if(samples>1){pixels.swap(temporalFrame);if(pixels.empty())pixels=encoder.acquire(bytes());else pixels.resize(bytes());}else pixels=encoder.acquire(bytes());}
   GLint draw=0,read=0,vp[4]{},pack=0,packBuffer=0,rowLength=0,skipRows=0,skipPixels=0;GLfloat clear[4]{};GLboolean color[4]{},depthMask{};auto scissor=glIsEnabled(GL_SCISSOR_TEST);glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_VIEWPORT,vp);glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetIntegerv(gl::PACK_BUFFER_BINDING,&packBuffer);glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);glGetBooleanv(GL_COLOR_WRITEMASK,color);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
   api->bindF(gl::FRAMEBUFFER,fbo);glViewport(0,0,rw,rh);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
   auto* hud=layer->m_uiLayer;bool wasVisible=hud&&hud->isVisible();if(hideHud&&hud)hud->setVisible(false);
-  layer->visit();if(hideHud&&hud)hud->setVisible(wasVisible);
+  {struct Guard{Guard(GLuint f,int w,int h){offscreenVisit=true;outerCaptureFbo=f;outerCaptureW=w;outerCaptureH=h;}~Guard(){offscreenVisit=false;outerCaptureFbo=0;}} guard(fbo,rw,rh);layer->visit();}if(hideHud&&hud)hud->setVisible(wasVisible);
   api->bindF(gl::READ_FRAMEBUFFER,fbo);
   if(resolveFbo){glDisable(GL_SCISSOR_TEST);api->bindF(gl::DRAW_FRAMEBUFFER,resolveFbo);blit(0,0,rw,rh,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_LINEAR);api->bindF(gl::READ_FRAMEBUFFER,resolveFbo);}
   api->bindBuffer(gl::PACK_BUFFER,async?buffers[(head+pending)%buffers.size()]:0);glPixelStorei(GL_PACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ROW_LENGTH,0);glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
   glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,async?nullptr:pixels.data());auto err=glGetError();
   api->bindBuffer(gl::PACK_BUFFER,packBuffer);glPixelStorei(GL_PACK_ALIGNMENT,pack);glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);glViewport(vp[0],vp[1],vp[2],vp[3]);if(scissor)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);glColorMask(color[0],color[1],color[2],color[3]);glDepthMask(depthMask);glClearColor(clear[0],clear[1],clear[2],clear[3]);
   if(err!=GL_NO_ERROR)throw std::runtime_error("OpenGL error during capture: "+std::to_string(err));
-  if(async)++pending;else encoder.push(std::move(pixels));
+  if(async)++pending;else if(samples>1){temporal.add(pixels);if(lastSample){temporal.finish(pixels);encoder.push(std::move(pixels));}else temporalFrame.swap(pixels);}else encoder.push(std::move(pixels));
+ }
+ // Read the original game-layer draw before sibling overlays are rendered.
+ // Preserve the game's own shader textures and viewport; scale the completed native frame.
+ void nativeFrame(GLint source,const GLint* viewport,GLint sourceSamples,Process& encoder,bool lastSample){
+  if(viewport[2]<=0||viewport[3]<=0)throw std::runtime_error("Native capture has no valid viewport");
+  if(async&&pending==buffers.size())collect(encoder);
+  std::vector<unsigned char> pixels;if(!async){if(samples>1){pixels.swap(temporalFrame);if(pixels.empty())pixels=encoder.acquire(bytes());else pixels.resize(bytes());}else pixels=encoder.acquire(bytes());}
+  GLint draw=0,read=0,oldTex=0,pack=0,packBuffer=0,rowLength=0,skipRows=0,skipPixels=0;
+  auto scissor=glIsEnabled(GL_SCISSOR_TEST);
+  glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex);
+  glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetIntegerv(gl::PACK_BUFFER_BINDING,&packBuffer);glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);
+  for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}
+  glDisable(GL_SCISSOR_TEST);
+  GLenum error=GL_NO_ERROR;
+  GLint x=viewport[0],y=viewport[1],sw=viewport[2],sh=viewport[3];GLuint input=GLuint(source);
+  // Multisampled color must first be resolved at its original size.
+  if(sourceSamples>0){
+   if(nativeW!=sw||nativeH!=sh||!nativeFbo){
+    if(nativeFbo)api->delF(1,&nativeFbo);if(nativeTex)glDeleteTextures(1,&nativeTex);
+    nativeFbo=nativeTex=0;nativeW=sw;nativeH=sh;
+    api->genF(1,&nativeFbo);api->bindF(gl::FRAMEBUFFER,nativeFbo);colorTexture(nativeTex,sw,sh);
+    if(api->check(gl::FRAMEBUFFER)!=gl::COMPLETE)error=0x0506;
+   }
+   if(error==GL_NO_ERROR){
+    api->bindF(gl::READ_FRAMEBUFFER,input);api->bindF(gl::DRAW_FRAMEBUFFER,nativeFbo);
+    blit(x,y,x+sw,y+sh,0,0,sw,sh,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    input=nativeFbo;x=y=0;
+   }
+  }
+  if(error==GL_NO_ERROR){
+   api->bindF(gl::READ_FRAMEBUFFER,input);api->bindF(gl::DRAW_FRAMEBUFFER,fbo);
+   blit(x,y,x+sw,y+sh,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_LINEAR);
+   api->bindF(gl::READ_FRAMEBUFFER,fbo);api->bindBuffer(gl::PACK_BUFFER,async?buffers[(head+pending)%buffers.size()]:0);
+   glPixelStorei(GL_PACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ROW_LENGTH,0);glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+   glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,async?nullptr:pixels.data());error=glGetError();
+  }
+  api->bindBuffer(gl::PACK_BUFFER,packBuffer);glPixelStorei(GL_PACK_ALIGNMENT,pack);glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);
+  api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);glBindTexture(GL_TEXTURE_2D,oldTex);if(scissor)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+  if(error!=GL_NO_ERROR)throw std::runtime_error("Native framebuffer capture failed: "+std::to_string(error));
+  if(async)++pending;else if(samples>1){temporal.add(pixels);if(lastSample){temporal.finish(pixels);encoder.push(std::move(pixels));}else temporalFrame.swap(pixels);}else encoder.push(std::move(pixels));
  }
  void flush(Process& encoder){while(pending)collect(encoder);}
 };
@@ -127,7 +174,7 @@ class AudioTap {
  }
 public:
  static AudioTap& instance(){static auto* a=new AudioTap;return *a;}
- void open(const fs::path& file){
+ void open(const fs::path& file,int musicPercent,int effectsPercent){
   engine=FMODAudioEngine::sharedEngine();if(!engine||!engine->m_system)throw std::runtime_error("FMOD unavailable");auto* sys=engine->m_system;
   int hz=0,channels=0;FMOD_SPEAKERMODE mode=FMOD_SPEAKERMODE_DEFAULT;
   if(sys->getSoftwareFormat(&hz,&mode,&channels)!=FMOD_OK||hz<=0||mode!=FMOD_SPEAKERMODE_STEREO)throw std::runtime_error("FMOD mixer must use stereo output");
@@ -136,7 +183,7 @@ public:
   FMOD_DSP_DESCRIPTION desc{};desc.pluginsdkversion=FMOD_PLUGIN_SDK_VERSION;std::strcpy(desc.name,"Showcase PCM tap");desc.version=1;desc.numinputbuffers=1;desc.numoutputbuffers=1;desc.read=&capture;
   if(sys->createDSP(&desc,&dsp)!=FMOD_OK||!dsp)throw std::runtime_error("FMOD createDSP failed");
   if(master->addDSP(FMOD_CHANNELCONTROL_DSP_TAIL,dsp)!=FMOD_OK)throw std::runtime_error("FMOD addDSP failed");
-  music=engine->getBackgroundMusicVolume();sfx=engine->getEffectsVolume();volumeSet=true;engine->setBackgroundMusicVolume(1);engine->setEffectsVolume(1);enabled=true;
+  music=engine->getBackgroundMusicVolume();sfx=engine->getEffectsVolume();volumeSet=true;engine->setBackgroundMusicVolume(float(musicPercent)/100.f);engine->setEffectsVolume(float(effectsPercent)/100.f);enabled=true;
  }
  void drain(){if(bad)throw std::runtime_error("Audio overflow or unsupported channel layout");auto t=tail.load(std::memory_order_relaxed),h=head.load(std::memory_order_acquire);auto n=size_t(h-t);size_t first=std::min(n,CAP-size_t(t%CAP));if(first)wav.write(ring.data()+t%CAP,first);if(n>first)wav.write(ring.data(),n-first);tail.store(h,std::memory_order_release);}
  double close(){enabled=false;if(dsp){if(master)master->removeDSP(dsp);dsp->release();dsp=nullptr;}master=nullptr;if(volumeSet&&engine){engine->setBackgroundMusicVolume(music);engine->setEffectsVolume(sfx);}volumeSet=false;engine=nullptr;if(!wavOpen)return 0;wavOpen=false;try{drain();}catch(...){wav.close();throw;}wav.close();return wav.seconds();}
@@ -144,21 +191,36 @@ public:
 enum class State{Idle,ArmVideo,ArmAudio,Video,Audio};
 struct Pass {fs::path dir,video,audio;std::string fingerprint;int id=0;double videoSec=0;bool complete=false,lossless=false,audioComplete=false;int tail=5;double audioSec=0;std::wstring name=L"level-untitled";};
 class Session {
- State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;Clock::time_point endTime,started,lastStatus;
+ State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;int sampleIndex=0;bool shaderSafe=false,nativeSeen=false;std::string nativeError;Clock::time_point endTime,started,lastStatus,lastDiskCheck;
  CCLabelBMFont* status=nullptr;uint64_t lastFrames=0;
  void clearStatus(){if(status){status->removeFromParent();status->release();status=nullptr;}}
+ void checkDisk(){
+  if(!video()||pass.dir.empty())return;auto now=Clock::now();if(now-lastDiskCheck<std::chrono::seconds(2))return;lastDiskCheck=now;
+  std::error_code ec;auto space=fs::space(pass.dir,ec);if(!ec&&space.available<256ull*1024*1024)throw std::runtime_error("Output disk has less than 256 MiB free; recording stopped to preserve the file");
+ }
  void report(){
-  if(!c.progress||!active)return;auto now=Clock::now();if(now-lastStatus<std::chrono::milliseconds(500))return;
+  checkDisk();if(!c.progress||!active)return;auto now=Clock::now();if(now-lastStatus<std::chrono::milliseconds(500))return;
   double elapsed=std::chrono::duration<double>(now-started).count();double rate=double(frames-lastFrames)/std::chrono::duration<double>(now-lastStatus).count();lastFrames=frames;lastStatus=now;
   auto* director=CCDirector::sharedDirector();auto* scene=director->getRunningScene();if(!scene)return;
   if(!status){status=CCLabelBMFont::create("","bigFont.fnt");status->retain();status->setScale(.36f);status->setAnchorPoint({0,1});auto size=director->getWinSize();status->setPosition({5,size.height-5});scene->addChild(status,10000);}
   std::ostringstream line;line<<std::fixed<<std::setprecision(1);
-  line<<(video()?(target.asynchronous()?"PBO":"COMPAT"):"AUDIO")<<" | "<<std::clamp(active->getCurrentPercent(),0.f,100.f)<<"% | "<<elapsed<<"s";
-  if(video())line<<" | "<<rate<<" FPS | "<<frames<<" frames";status->setString(line.str().c_str());
+  line<<(video()?(shaderSafe?"NATIVE":target.asynchronous()?"PBO":"COMPAT"):"AUDIO")<<" | "<<std::clamp(active->getCurrentPercent(),0.f,100.f)<<"% | "<<elapsed<<"s";
+  if(video())line<<" | "<<rate<<" FPS | "<<frames<<" frames"<<(c.samples()>1?" | MB":"");status->setString(line.str().c_str());
  }
  std::wstring nameFor(PlayLayer* layer){try{if(layer&&layer->m_level)return safeLevelName(fs::u8path(layer->m_level->m_levelName.c_str()).wstring());}catch(...){}return L"level-untitled";}
  fs::path makeDir(PlayLayer* layer){auto root=Mod::get()->getSaveDir()/"captures";auto custom=Mod::get()->getSettingValue<std::string>("output-dir");if(!custom.empty()){auto requested=fs::u8path(custom);root=requested.is_absolute()?requested:Mod::get()->getSaveDir()/requested;}fs::create_directories(root);auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();for(int i=0;i<1000;++i){auto dir=root/(nameFor(layer)+L"-"+std::to_wstring(stamp)+L"-"+std::to_wstring(i));if(fs::create_directory(dir))return dir;}throw std::runtime_error("Cannot create capture directory");}
- void fail(const std::exception& e){log::error("Showcase: {}",e.what());stop(false);}
+ void fail(const std::exception& e){log::error("Showcase: {}",e.what());stop(false,e.what(),true);}
+ void captureReport(const std::string& reason,bool completed,uint64_t sent){
+  if(pass.dir.empty())return;
+  try{
+   std::ofstream out(pass.dir/"capture-report.txt",std::ios::app);
+   std::error_code ec;auto size=fs::file_size(pass.video,ec);auto free=fs::space(pass.dir,ec);
+   out<<"Status: "<<(completed?"complete":"incomplete")<<"\nReason: "<<reason<<"\nEncoder: "<<int(c.codec)<<"\nOutput: "<<c.width<<"x"<<c.height<<" @ "<<c.fps<<" fps\nFrames captured: "<<frames<<"\nFrames submitted to FFmpeg stdin: "<<sent<<"\nEncoder diagnostic: "<<encoder.diagnostic()<<"\n";
+   if(size!=uintmax_t(-1))out<<"Video file bytes: "<<size<<"\n";
+   if(!ec)out<<"Available disk bytes: "<<free.available<<"\n";
+   out<<"\n";
+  }catch(const std::exception& e){log::warn("Showcase: report: {}",e.what());}
+ }
  int levelId(PlayLayer* p){return p->m_level?p->m_level->m_levelID.value():0;}
  std::string fingerprint(PlayLayer* p){if(!p->m_level)return {};auto* l=p->m_level;return std::to_string(levelId(p))+":"+std::to_string(l->m_levelRev)+":"+std::to_string(std::hash<std::string_view>{}(std::string_view(l->m_levelString.c_str(),l->m_levelString.size())));}
 public:
@@ -167,21 +229,27 @@ public:
  bool audio()const{return state==State::Audio;}
  bool armed()const{return state==State::ArmVideo||state==State::ArmAudio;}
  bool recording()const{return video()||audio();}
- float dt(float orig)const{return video()?1.f/float(c.fps):orig;}
+ float dt(float orig)const{return video()?1.f/float(c.fps*c.samples()):orig;}
+ bool skipPreview(GJBaseGameLayer* layer)const{return video()&&!shaderSafe&&c.skipPreview&&active==layer&&!offscreenVisit;}
+ bool nativeVisit(GJBaseGameLayer* layer)const{return video()&&shaderSafe&&readyFrame&&!nativeSeen&&active==layer&&!offscreenVisit;}
+ bool hideNativeHud()const{return c.hideHud;}
+ void captureNative(GLint source,const GLint* viewport,GLint sourceSamples){
+  nativeSeen=true;try{int next=sampleIndex+1;bool last=next==c.samples();if(next>c.samples()-c.exposureSamples())target.nativeFrame(source,viewport,sourceSamples,encoder,last);}catch(const std::exception& e){nativeError=e.what();}
+ }
  void arm(bool a){if(recording())stop(false);state=a?State::ArmAudio:State::ArmVideo;log::info("Showcase: {} armed; restart level",a?"audio":"video");}
  void begin(PlayLayer* layer){
-  if(recording()){stop(false);return;}if(!armed())return;
-  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;started=lastStatus=Clock::now();
-  try{c=settings();int id=levelId(layer);
-   if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");target.open(c);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);}
-   else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";if(fs::exists(pass.audio))throw std::runtime_error("Audio pass already exists; record a new video first");pass.audioComplete=false;AudioTap::instance().open(pass.audio);}
+  if(recording()){stop(false,"Level reset during capture");return;}if(!armed())return;
+  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;nativeSeen=false;nativeError.clear();started=lastStatus=Clock::now();lastDiskCheck=started-std::chrono::seconds(3);
+  try{c=settings();shaderSafe=Mod::get()->getSettingValue<bool>("shader-safe");int id=levelId(layer);
+   if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");checkDisk();target.open(c,shaderSafe);log::info("Showcase: {} capture path, {}x{} output",shaderSafe?"native shader-safe":"offscreen",c.width,c.height);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);}
+   else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";for(int i=1;fs::exists(pass.audio);++i){if(i>999)throw std::runtime_error("Too many audio retries");pass.audio=pass.dir/("audio-"+std::to_string(i)+".wav");}pass.audioComplete=false;AudioTap::instance().open(pass.audio,c.music,c.effects);}
    log::info("Showcase: capture started, level {}",id);
   }catch(const std::exception& e){fail(e);}
  }
  void afterReset(PlayLayer* layer){if(audio()&&active==layer&&c.hideAudio){wasVisible=layer->isVisible();hidden=true;layer->setVisible(false);}}
  void complete(PlayLayer* layer){if(recording()&&active==layer&&!ending){ending=true;endFrame=frames+uint64_t(c.tail)*c.fps;endTime=Clock::now()+std::chrono::seconds(c.tail);}}
  void afterUpdate(){if(video())readyFrame=true;if(audio()){try{AudioTap::instance().drain();if(ending&&Clock::now()>=endTime)stop(true);else report();}catch(const std::exception& e){fail(e);}}}
- void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false);return;}try{target.frame(active,c.hideHud,encoder);++frames;if(ending&&frames>=endFrame)stop(true);else report();}catch(const std::exception& e){fail(e);}}
+ void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false,"PlayLayer changed during recording");return;}try{if(shaderSafe){if(!nativeError.empty())throw std::runtime_error(nativeError);if(!nativeSeen)throw std::runtime_error("Native game-layer visit not observed");nativeSeen=false;}++sampleIndex;bool last=sampleIndex==c.samples();if(!shaderSafe&&sampleIndex>c.samples()-c.exposureSamples())target.frame(active,c.hideHud,encoder,last);if(last){sampleIndex=0;++frames;if(ending&&frames>=endFrame){stop(true);return;}}report();}catch(const std::exception& e){fail(e);}}
  std::string mergeLast(bool manual){
   if(recording())return "Finish the current capture first.";
   try{
@@ -195,10 +263,45 @@ public:
    log::info("Showcase: merged successfully");return {};
   }catch(const std::exception& e){return e.what();}
  }
- void stop(bool completed){
+ void showHistory(){
+  std::string info;auto* m=Mod::get();
+  for(int i=0;i<5;++i){auto item=m->getSavedValue<std::string>("history-"+std::to_string(i),"");if(!item.empty())info+=item+"\n";}
+  if(info.empty())info="No completed video captures yet.";
+  FLAlertLayer::create("Recent captures",info.c_str(),"OK")->show();
+ }
+ void recordHistory(){
+  auto* m=Mod::get();
+  std::ostringstream line;line<<std::fixed<<std::setprecision(1);
+  auto name=pass.name;std::string ascii;for(wchar_t ch:name)ascii+=ch>=32&&ch<127?char(ch):'?';
+  auto elapsed=std::chrono::duration<double>(Clock::now()-started).count();
+  line<<ascii<<" | "<<c.width<<"x"<<c.height<<" "<<c.fps<<"fps | "<<double(frames)/std::max(.001,elapsed)<<" render fps";
+  auto item=line.str();
+  for(int i=4;i>0;--i)m->setSavedValue<std::string>("history-"+std::to_string(i),m->getSavedValue<std::string>("history-"+std::to_string(i-1),""));
+  m->setSavedValue<std::string>("history-0",item);
+  auto result=m->saveData();if(result.isErr())log::warn("Showcase: history save failed");
+  log::info("Showcase: benchmark {}",item);
+ }
+ void stop(bool completed,std::string reason="",bool notify=false){
   auto old=state;state=State::Idle;readyFrame=false;clearStatus();
   if(hidden&&active)active->setVisible(wasVisible);hidden=false;active=nullptr;
-  if(old==State::Video){try{if(completed)target.flush(encoder);else frames-=std::min<uint64_t>(frames,target.pendingFrames());target.close();bool ok=encoder.finish();pass.complete=ok&&completed&&frames>0;pass.videoSec=double(frames)/c.fps;log::info("Showcase: {} frames, {} seconds, complete={}",frames,pass.videoSec,pass.complete);}catch(const std::exception& e){target.close();encoder.abort();pass.complete=false;log::error("Showcase: finalizing video: {}",e.what());}}
+  if(old==State::Video){
+   if(reason.empty())reason=completed?"Level completed":"Capture cancelled";
+   bool ok=false;auto captured=frames;
+   try{if(completed)target.flush(encoder);else frames-=std::min<uint64_t>(frames,target.pendingFrames());}
+   catch(const std::exception& e){reason=e.what();completed=false;notify=true;log::error("Showcase: flushing frames: {}",e.what());}
+   target.close();
+   try{ok=encoder.finish();if(!ok){reason+="; "+encoder.diagnostic();notify=true;}}
+   catch(const std::exception& e){reason+="; "+std::string(e.what());encoder.abort();notify=true;}
+   auto sent=encoder.framesWritten();pass.complete=ok&&completed&&frames>0&&sent==frames;pass.videoSec=double(sent)/c.fps;
+   if(completed&&!pass.complete){reason+="; capture was incomplete";notify=true;}
+   log::info("Showcase: {} frames captured, {} sent, {} seconds, complete={}, reason={}",captured,sent,pass.videoSec,pass.complete,reason);
+   captureReport(reason,pass.complete,sent);
+   if(notify){geode::Notification::create("Capture stopped. Check video.log and capture-report.txt",geode::NotificationIcon::Error,6.f)->show();}
+   if(pass.complete){
+    try{recordHistory();}catch(const std::exception& e){log::warn("Showcase: history: {}",e.what());}
+    if(Mod::get()->getSettingValue<bool>("auto-arm-audio")){state=State::ArmAudio;log::info("Showcase: audio armed; restart the same macro at normal speed");}
+   }
+  }
   if(old==State::Audio){try{double sec=AudioTap::instance().close();pass.audioSec=sec;pass.audioComplete=completed&&sec>0;log::info("Showcase: audio {} seconds, complete={}",sec,completed);if(completed&&pass.complete&&c.autoMerge){auto error=mergeLast(false);if(!error.empty())log::warn("Showcase: {}",error);}}catch(const std::exception& e){pass.audioComplete=false;log::error("Showcase: audio/merge: {}",e.what());}}
  }
 };
@@ -207,106 +310,177 @@ public:
 namespace ss {
 class StudioPopup : public geode::Popup {
  static inline StudioPopup* current=nullptr;
- std::array<geode::TextInput*,5> inputs{};
- CCLabelBMFont* codecLabel=nullptr;
- CCLabelBMFont* optionsLabel=nullptr;
- CCLabelBMFont* modeLabel=nullptr;CCLabelBMFont* ssaaLabel=nullptr;CCLabelBMFont* nvencLabel=nullptr;CCLabelBMFont* slotLabel=nullptr;
- bool pbo=false,progress=true;int supersample=0,nvencPreset=6,slot=1;
- Codec codec=Codec::Hevc;
- bool hud=false,hideAudio=true,merge=true;
- void label(const char* title,float x,float y,float scale=.38f){
-  auto* node=CCLabelBMFont::create(title,"bigFont.fnt");
-  node->setScale(scale);node->setPosition({x,y});m_mainLayer->addChild(node,2);
+ enum Page{Video,Capture,Tools,Always};
+ struct Control {CCLabelBMFont* text=nullptr;CCLayerColor* fill=nullptr;CCMenuItemSpriteExtra* item=nullptr;float width=0;};
+ std::array<std::vector<CCNode*>,3> pages;
+ std::array<Control,40> controls{};
+ bool shaderSafe=true;
+ std::array<geode::TextInput*,9> inputs{};
+ std::array<int,9> inputPages{Video,Video,Video,Video,Capture,Video,Capture,Capture,Capture};
+ int page=Video,slot=1;
+ Config draft;
+ CCLabelBMFont* summary=nullptr;
+ CCLabelBMFont* toolHint=nullptr;
+ bool autoArm=false;
+ void track(CCNode* n,int p){if(p!=Always)pages[p].push_back(n);}
+ CCLayerColor* rect(float x,float y,float w,float h,ccColor4B color,int p=Always,int z=1){
+  auto* node=CCLayerColor::create(color,w,h);node->setPosition({x,y});m_mainLayer->addChild(node,z);track(node,p);return node;
  }
- CCLabelBMFont* button(const char* title,int tag,float x,float y,float scale=.43f){
-  auto* node=CCLabelBMFont::create(title,"goldFont.fnt");node->setScale(scale);
-  auto* item=CCMenuItemSpriteExtra::create(node,this,menu_selector(StudioPopup::clicked));
-  item->setTag(tag);item->setPosition({x,y});m_buttonMenu->addChild(item);return node;
+ CCLabelBMFont* label(const char* value,float x,float y,float scale=.30f,int p=Always,bool left=false,ccColor3B tint={210,220,232}){
+  auto* node=CCLabelBMFont::create(value,"bigFont.fnt");node->setScale(scale);node->setColor(tint);if(left)node->setAnchorPoint({0,.5f});node->setPosition({x,y});m_mainLayer->addChild(node,3);track(node,p);return node;
+ }
+ void panel(float x,float y,float w,float h,int p){
+  rect(x,y,w,h,{52,72,93,255},p);rect(x+1,y+1,w-2,h-2,{20,30,44,255},p,2);
+ }
+ void button(const char* title,int tag,float x,float y,float w,float h,int p=Always,ccColor4B color={44,62,82,255},float scale=.34f){
+  auto* node=CCNode::create();node->setContentSize({w,h});node->setAnchorPoint({.5f,.5f});
+  auto* edge=CCLayerColor::create({69,94,119,255},w,h);node->addChild(edge);
+  auto* fill=CCLayerColor::create(color,w-2,h-2);fill->setPosition({1,1});node->addChild(fill);
+  auto* text=CCLabelBMFont::create(title,"bigFont.fnt");text->limitLabelWidth(w-10,scale,.17f);text->setPosition({w/2,h/2});node->addChild(text,2);
+  auto* item=CCMenuItemSpriteExtra::create(node,this,menu_selector(StudioPopup::clicked));item->setPosition({x,y});item->setTag(tag);m_buttonMenu->addChild(item);track(item,p);
+  controls[tag]={text,fill,item,w};
+ }
+ void value(int tag,const std::string& str,ccColor3B color={226,234,244},bool selected=false){
+  auto& v=controls[tag];v.text->setString(str.c_str());v.text->limitLabelWidth(v.width-9,.31f,.16f);v.text->setColor(color);v.fill->setColor(selected?ccColor3B{39,93,90}:ccColor3B{44,62,82});
+ }
+ void toggle(int tag,bool on){value(tag,on?"ON":"OFF",on?ccColor3B{164,255,194}:ccColor3B{181,191,205},on);}
+ void field(size_t i,const char* caption,float x,float y,float w,int p,bool left=false){
+  if(left)label(caption,x-w/2-9,y,.26f,p,false);else label(caption,x,y+20,.27f,p);
+  auto* field=geode::TextInput::create(w,caption);field->setCommonFilter(geode::CommonFilter::Uint);field->setMaxCharCount(5);field->setScale(.76f);field->setPosition({x,y});m_mainLayer->addChild(field,4);track(field,p);inputs[i]=field;
+ }
+ void rowField(size_t i,const char* caption,float y,float x=280.f,float width=76.f){
+  label(caption,210,y,.27f,Capture,true);
+  auto* node=geode::TextInput::create(width,caption);node->setCommonFilter(geode::CommonFilter::Uint);node->setMaxCharCount(3);node->setScale(.70f);node->setPosition({x,y});m_mainLayer->addChild(node,4);track(node,Capture);inputs[i]=node;
+ }
+ void setPage(int next){
+  page=next;
+  for(size_t i=0;i<pages.size();++i)for(auto* node:pages[i])node->setVisible(int(i)==page);
+  for(size_t i=0;i<inputs.size();++i){if(inputPages[i]!=page)inputs[i]->defocus();inputs[i]->setEnabled(inputPages[i]==page);}
+  for(int i=0;i<3;++i){auto& tab=controls[30+i];tab.fill->setColor(i==page?ccColor3B{44,100,124}:ccColor3B{35,48,66});tab.text->setColor(i==page?ccColor3B{190,247,255}:ccColor3B{181,194,210});}
  }
  void refresh(){
-  static constexpr const char* names[]={"HEVC NVENC","H.264 NVENC","Software H.264","FFV1 lossless","HEVC NVENC 10-bit"};
-  codecLabel->setString(names[int(codec)]);
-  auto info=std::string("HUD: ")+(hud?"hidden":"visible")+"   Audio graphics: "+(hideAudio?"off":"on")+"   Merge: "+(merge?"on":"off");
-  optionsLabel->setString(info.c_str());
-  modeLabel->setString(pbo?"Performance":"Compatibility");
-  static const char* aa[]={"SSAA 1x","SSAA 1.5x","SSAA 2x"};ssaaLabel->setString(aa[supersample]);
-  nvencLabel->setString(("NVENC P"+std::to_string(nvencPreset)).c_str());slotLabel->setString(("Slot "+std::to_string(slot)).c_str());
+  static constexpr const char* codecs[]={"HEVC NVENC","H.264 NVENC","Software H.264","FFV1 lossless","HEVC NVENC 10-bit"};
+  value(3,codecs[int(draft.codec)]);
+  toggle(4,!draft.hideHud);toggle(5,!draft.hideAudio);toggle(6,draft.autoMerge);
+  value(13,draft.pbo?"Performance":"Compatibility",{205,238,255},draft.pbo);
+  static constexpr const char* aa[]={"1x","1.5x","2x"};value(14,shaderSafe?"Native":aa[draft.supersample]);value(25,shaderSafe?"Shader safe":"Offscreen",{205,238,255},shaderSafe);value(15,"P"+std::to_string(draft.nvencPreset));
+  toggle(22,draft.progress);toggle(23,draft.skipPreview);toggle(24,autoArm);
+  value(20,draft.motionSamples==1?"OFF":std::to_string(draft.motionSamples)+"x",{205,238,255},draft.motionSamples>1);
+  auto name=Mod::get()->getSettingValue<std::string>("preset-name-"+std::to_string(slot));if(name.empty())name="Slot "+std::to_string(slot);
+  value(16,std::to_string(slot)+": "+name);
+  auto saved=Mod::get()->getSavedValue<std::string>("user-preset-"+std::to_string(slot),"");toolHint->setString(saved.empty()?"Selected slot is empty":"Selected slot contains a saved preset");
+  toolHint->limitLabelWidth(350,.27f,.18f);
+  updateSummary();
+ }
+ void updateSummary(){
+  auto str=std::string(inputs[0]->getString().c_str())+" x "+inputs[1]->getString().c_str()+"  /  "+inputs[2]->getString().c_str()+" FPS";
+  summary->setString(str.c_str());summary->limitLabelWidth(260,.26f,.16f);
  }
  void load(Config c){
-  int values[]={c.width,c.height,c.fps,c.quality,c.tail};
-  for(size_t i=0;i<inputs.size();++i)inputs[i]->setString(std::to_string(values[i]).c_str());
-  codec=c.codec;hud=c.hideHud;hideAudio=c.hideAudio;merge=c.autoMerge;pbo=c.pbo;progress=c.progress;supersample=c.supersample;nvencPreset=c.nvencPreset;refresh();
+  draft=c;
+  int values[]={c.width,c.height,c.fps,c.quality,c.tail,c.bitrate,c.shutter,c.music,c.effects,0};
+  for(size_t i=0;i<9;++i)inputs[i]->setString(std::to_string(values[i]).c_str());
+  refresh();
+ }
+ int number(size_t i){
+  std::string raw=inputs[i]->getString().c_str();size_t used=0;int result=std::stoi(raw,&used);if(used!=raw.size())throw std::runtime_error("Invalid number");return result;
  }
  Config read(){
-   int v[5]{};
-   for(size_t i=0;i<inputs.size();++i){
-    std::string raw=inputs[i]->getString().c_str();size_t used=0;v[i]=std::stoi(raw,&used);if(used!=raw.size())throw std::runtime_error("Invalid number");
-   }
-   Config c;c.width=v[0];c.height=v[1];c.fps=v[2];c.quality=v[3];c.tail=v[4];c.codec=codec;c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;c.validate();return c;
+  Config c=draft;c.width=number(0);c.height=number(1);c.fps=number(2);c.quality=number(3);c.tail=number(4);c.bitrate=number(5);c.shutter=number(6);c.music=number(7);c.effects=number(8);c.validate();return c;
  }
  bool apply(){
   if(Session::get().recording())return false;
-  try{auto c=read();auto* m=Mod::get();
+  try{
+   auto c=read();auto* m=Mod::get();
    m->setSettingValue<int64_t>("width",c.width);m->setSettingValue<int64_t>("height",c.height);m->setSettingValue<int64_t>("fps",c.fps);m->setSettingValue<int64_t>("quality",c.quality);m->setSettingValue<int64_t>("tail",c.tail);m->setSettingValue<int64_t>("encoder",int(c.codec));
    m->setSettingValue<bool>("hide-hud",c.hideHud);m->setSettingValue<bool>("hide-audio-graphics",c.hideAudio);m->setSettingValue<bool>("auto-merge",c.autoMerge);
    m->setSettingValue<bool>("pbo",c.pbo);m->setSettingValue<bool>("show-progress",c.progress);m->setSettingValue<int64_t>("supersample",c.supersample);m->setSettingValue<int64_t>("nvenc-preset",c.nvencPreset);
+   m->setSettingValue<int64_t>("bitrate-mbps",c.bitrate);m->setSettingValue<int64_t>("motion-samples",c.motionSamples==16?4:c.motionSamples==8?3:c.motionSamples==4?2:c.motionSamples==2?1:0);m->setSettingValue<int64_t>("motion-shutter",c.shutter);m->setSettingValue<int64_t>("music-volume",c.music);m->setSettingValue<int64_t>("effects-volume",c.effects);m->setSettingValue<bool>("skip-preview",c.skipPreview);m->setSettingValue<bool>("auto-arm-audio",autoArm);m->setSettingValue<bool>("shader-safe",shaderSafe);
    m->setSettingValue<int64_t>("preset",3);
    auto saved=m->saveData();if(saved.isErr())log::warn("Showcase: could not persist settings");
-   log::info("Showcase: applied {}x{} at {} FPS",c.width,c.height,c.fps);return true;
-  }catch(const std::exception&){
-   FLAlertLayer::create("Invalid settings","Use even dimensions: 640-7680 x 360-4320. FPS 30-240, quality 0-35, tail 0-10.","OK")->show();return false;
-  }
+   draft=c;refresh();log::info("Showcase: applied {}x{} at {} FPS",c.width,c.height,c.fps);return true;
+  }catch(const std::exception&){FLAlertLayer::create("Invalid settings","Even dimensions: 640-7680 x 360-4320. FPS 30-240; CQ 0-35; tail 0-10; bitrate 0-500; shutter and volumes 0-100.","OK")->show();return false;}
  }
  void clicked(CCObject* sender){
   int tag=static_cast<CCNode*>(sender)->getTag();
+  if(tag>=30&&tag<=32){setPage(tag-30);return;}
   if(tag>=0&&tag<=2){
-   auto c=preset(tag);c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;
-   try{c.tail=std::stoi(inputs[4]->getString().c_str());}catch(...){}
-   load(c);return;
+   auto p=preset(tag);draft.width=p.width;draft.height=p.height;draft.fps=p.fps;draft.quality=p.quality;draft.codec=p.codec;
+   inputs[0]->setString(std::to_string(p.width).c_str());inputs[1]->setString(std::to_string(p.height).c_str());inputs[2]->setString(std::to_string(p.fps).c_str());inputs[3]->setString(std::to_string(p.quality).c_str());refresh();return;
   }
-  if(tag==3){codec=Codec((int(codec)+1)%5);refresh();return;}
-  if(tag==4){hud=!hud;refresh();return;}
-  if(tag==5){hideAudio=!hideAudio;refresh();return;}
-  if(tag==6){merge=!merge;refresh();return;}
-  if(tag==7){if(apply())FLAlertLayer::create("Showcase Studio","Settings applied. They will be used for the next capture, without restarting the game.","OK")->show();return;}
-  if(tag==8||tag==9){
+  if(tag==3)draft.codec=Codec((int(draft.codec)+1)%5);
+  else if(tag==4)draft.hideHud=!draft.hideHud;
+  else if(tag==5)draft.hideAudio=!draft.hideAudio;
+  else if(tag==6)draft.autoMerge=!draft.autoMerge;
+  else if(tag==13)draft.pbo=!draft.pbo;
+  else if(tag==14){if(shaderSafe){FLAlertLayer::create("Shader-safe capture","This mode records the native game framebuffer and scales to the output resolution. Switch to Offscreen to use SSAA.","OK")->show();return;}draft.supersample=(draft.supersample+1)%3;}
+  else if(tag==25)shaderSafe=!shaderSafe;
+  else if(tag==15)draft.nvencPreset=draft.nvencPreset%7+1;
+  else if(tag==16)slot=slot%3+1;
+  else if(tag==20)draft.motionSamples=draft.motionSamples==16?1:draft.motionSamples*2;
+  else if(tag==22)draft.progress=!draft.progress;
+  else if(tag==23)draft.skipPreview=!draft.skipPreview;
+  else if(tag==24)autoArm=!autoArm;
+  else if(tag==7){if(apply())FLAlertLayer::create("Showcase Studio","Settings applied to the next capture.","OK")->show();return;}
+  else if(tag==8||tag==9){
    if(!PlayLayer::get()){FLAlertLayer::create("Showcase Studio","Open a level first.","OK")->show();return;}
-   if(!apply())return;
-   Session::get().arm(tag==9);onClose(nullptr);
+   if(!apply())return;Session::get().arm(tag==9);onClose(nullptr);
    FLAlertLayer::create("Showcase Studio",tag==8?"Video armed. Restart the level with your macro ready.":"Audio armed. Disable speedhack and restart the same level.","OK")->show();return;
   }
-  if(tag==10){Session::get().stop(false);onClose(nullptr);return;}
-  if(tag==11){onClose(nullptr);geode::openKeybindsPopup(geode::KeybindCategory::Universal,Mod::get());return;}
-  if(tag==12){if(apply()){onClose(nullptr);geode::openSettingsPopup(Mod::get());}return;}
-  if(tag==13){pbo=!pbo;refresh();return;}
-  if(tag==14){supersample=(supersample+1)%3;refresh();return;}
-  if(tag==15){nvencPreset=nvencPreset%7+1;refresh();return;}
-  if(tag==16){slot=slot%3+1;refresh();return;}
-  if(tag==17){try{auto* m=Mod::get();m->setSavedValue<std::string>("user-preset-"+std::to_string(slot),serializePreset(read()));auto saved=m->saveData();if(saved.isErr())throw std::runtime_error("Could not save preset to disk");FLAlertLayer::create("Preset","Saved to selected slot.","OK")->show();}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;}
-  if(tag==18){try{auto value=Mod::get()->getSavedValue<std::string>("user-preset-"+std::to_string(slot),"");if(value.empty())throw std::runtime_error("This preset slot is empty.");load(deserializePreset(value));}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;}
-  if(tag==19){geode::createQuickPopup("Manual merge","Merge the last completed pair, even if durations differ? The audio offset in Advanced is applied. Originals are retained.","Cancel","Merge",[](FLAlertLayer*,bool yes){if(!yes)return;auto error=Session::get().mergeLast(true);FLAlertLayer::create("Showcase Studio",error.empty()?"Merged successfully.":error.c_str(),"OK")->show();});return;}
+  else if(tag==10){Session::get().stop(false);onClose(nullptr);return;}
+  else if(tag==11){onClose(nullptr);geode::openKeybindsPopup(geode::KeybindCategory::Universal,Mod::get());return;}
+  else if(tag==12){if(apply()){onClose(nullptr);geode::openSettingsPopup(Mod::get());}return;}
+  else if(tag==17){
+   try{auto* m=Mod::get();m->setSavedValue<std::string>("user-preset-"+std::to_string(slot),serializePreset(read()));auto saved=m->saveData();if(saved.isErr())throw std::runtime_error("Could not save preset to disk");refresh();FLAlertLayer::create("Preset","Saved to selected slot.","OK")->show();}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;
+  }
+  else if(tag==18){try{auto saved=Mod::get()->getSavedValue<std::string>("user-preset-"+std::to_string(slot),"");if(saved.empty())throw std::runtime_error("This preset slot is empty.");load(deserializePreset(saved));}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;}
+  else if(tag==21){Session::get().showHistory();return;}
+  else if(tag==19){geode::createQuickPopup("Manual merge","Merge the last completed pair? The audio offset in Advanced is applied. Originals are retained.","Cancel","Merge",[](FLAlertLayer*,bool yes){if(!yes)return;auto error=Session::get().mergeLast(true);FLAlertLayer::create("Showcase Studio",error.empty()?"Merged successfully.":error.c_str(),"OK")->show();});return;}
+  refresh();
  }
  bool init(){
-  if(!geode::Popup::init(370.f,310.f))return false;
-  // The Popup menu is centered on its parent by the SDK; set its origin explicitly.
+  if(!geode::Popup::init(400.f,300.f))return false;
+  m_bgSprite->setColor({79,100,127});
   m_buttonMenu->setPosition({0,0});m_buttonMenu->setAnchorPoint({0,0});m_buttonMenu->ignoreAnchorPointForPosition(false);
-  setTitle("Showcase Studio");
-  button("1080p60",0,70,262);button("4K60",1,185,262);button("4K120",2,300,262);
-  const char* names[]={"Width","Height","FPS","CQ / CRF","Tail (sec)"};
-  for(size_t i=0;i<inputs.size();++i){
-   float x=42.f+71.5f*float(i);
-   label(names[i],x,235,.31f);
-   auto* field=geode::TextInput::create(63.f,names[i]);field->setCommonFilter(geode::CommonFilter::Uint);field->setMaxCharCount(5);field->setScale(.86f);field->setPosition({x,213});m_mainLayer->addChild(field,3);inputs[i]=field;
-  }
-  label("Encoder:",60,183);codecLabel=CCLabelBMFont::create("","bigFont.fnt");codecLabel->setScale(.38f);codecLabel->setPosition({184,183});m_mainLayer->addChild(codecLabel,2);button("Change",3,307,183);
-  optionsLabel=CCLabelBMFont::create("","bigFont.fnt");optionsLabel->setScale(.30f);optionsLabel->setPosition({185,155});m_mainLayer->addChild(optionsLabel,2);
-  button("Toggle HUD",4,66,135,.36f);button("Audio graphics",5,185,135,.36f);button("Auto merge",6,303,135,.36f);
-  modeLabel=button("Compatibility",13,70,111,.34f);ssaaLabel=button("SSAA 1x",14,190,111,.34f);nvencLabel=button("NVENC P6",15,306,111,.34f);
-  button("Apply",7,55,84);button("Arm video",8,143,84);button("Arm audio",9,235,84);button("Cancel",10,323,84);
-  button("Keybinds",11,105,56);button("Advanced",12,265,56);
-  slotLabel=button("Slot 1",16,50,27,.36f);button("Save preset",17,140,27,.36f);button("Load preset",18,233,27,.36f);button("Merge last",19,325,27,.36f);
+  rect(7,7,386,286,{13,22,34,255});
+  setTitle("Showcase Studio","goldFont.fnt",.65f,19.f);
+  label("V0.4.3",365,281,.23f,Always,false,{149,174,197});
+  summary=label("",200,260,.26f,Always,false,{155,217,235});
+  button("Video",30,74,237,118,22);button("Capture",31,200,237,118,22);button("Tools",32,326,237,118,22);
+  panel(15,159,370,61,Video);label("QUICK PRESETS",25,209,.25f,Video,true,{140,202,223});button("Shader safe",25,321,209,108,17,Video);
+  button("1080p60",0,79,180,105,24,Video);button("4K60",1,200,180,105,24,Video);button("4K120",2,321,180,105,24,Video);
+  panel(15,94,370,59,Video);label("OUTPUT",25,143,.25f,Video,true,{140,202,223});
+  field(0,"Width",53,110,73,Video);field(1,"Height",126,110,73,Video);field(2,"FPS",199,110,64,Video);field(3,"CQ / CRF",270,110,65,Video);field(5,"Mbps",344,110,65,Video);
+  panel(15,50,370,38,Video);
+  label("Encoder",24,78,.23f,Video,true);button("HEVC NVENC",3,105,62,154,20,Video);
+  label("SSAA",210,78,.23f,Video);button("1x",14,210,62,52,20,Video);
+  label("NVENC",267,78,.23f,Video);button("P6",15,267,62,52,20,Video);
+  label("Renderer",339,78,.23f,Video);button("Compatibility",13,339,62,83,20,Video);
+  panel(15,50,180,170,Capture);panel(201,50,184,170,Capture);
+  label("CAPTURE OPTIONS",25,209,.25f,Capture,true,{140,202,223});
+  label("AUDIO / MOTION",211,209,.25f,Capture,true,{140,202,223});
+  const char* leftLabels[]={"Gameplay HUD","Audio graphics","Auto merge","Show progress","Skip preview","Auto arm audio"};
+  int leftTags[]={4,5,6,22,23,24};
+  for(int i=0;i<6;++i){float y=188-i*23;label(leftLabels[i],24,y,.25f,Capture,true);button("OFF",leftTags[i],164,y,44,19,Capture);}
+  rowField(4,"Tail (sec)",188,348,72);
+  label("Motion blur",210,165,.27f,Capture,true);button("OFF",20,348,165,61,20,Capture);
+  rowField(6,"Shutter %",142,348,72);rowField(7,"Music %",119,348,72);rowField(8,"Effects %",96,348,72);
+  label("PBO is disabled with motion blur",293,68,.22f,Capture,false,{159,181,201});
+  panel(15,137,370,83,Tools);label("USER PRESETS",25,209,.25f,Tools,true,{140,202,223});
+  button("Slot 1",16,98,184,145,24,Tools);button("Save preset",17,222,184,91,24,Tools);button("Load preset",18,330,184,91,24,Tools);
+  toolHint=label("",200,151,.27f,Tools,false,{159,181,201});
+  panel(15,50,370,81,Tools);label("UTILITIES",25,120,.25f,Tools,true,{140,202,223});
+  button("History",21,107,99,160,23,Tools);button("Merge last",19,293,99,160,23,Tools);
+  button("Keybinds",11,107,70,160,23,Tools);button("Advanced / paths",12,293,70,160,23,Tools);
+  rect(15,44,370,1,{65,89,113,255});
+  button("Apply",7,51,26,70,27,Always,{47,66,85,255});
+  button("Arm video",8,144,26,108,27,Always,{25,102,77,255},.38f);
+  button("Arm audio",9,261,26,108,27,Always,{31,81,120,255},.38f);
+  button("Cancel",10,350,26,67,27,Always,{98,48,59,255});
+  autoArm=Mod::get()->getSettingValue<bool>("auto-arm-audio");shaderSafe=Mod::get()->getSettingValue<bool>("shader-safe");
   try{load(settings());}catch(...){load(preset(2));}
-  return true;
+  for(size_t i=0;i<3;++i)inputs[i]->setCallback([this](std::string const&){updateSummary();});
+  setPage(Video);return true;
  }
  ~StudioPopup() override{if(current==this)current=nullptr;}
 public:
@@ -317,6 +491,7 @@ public:
  }
 };
 }
+
 $on_mod(Loaded) {
  geode::listenForKeybindSettingPresses("open-menu",[](geode::Keybind const&,bool down,bool repeat,double){
   if(down&&!repeat)ss::StudioPopup::open();
@@ -326,12 +501,24 @@ $on_mod(Loaded) {
 class $modify(SSPlay,PlayLayer){
  void resetLevel(){auto& s=ss::Session::get();s.begin(this);PlayLayer::resetLevel();s.afterReset(this);}
  void levelComplete(){PlayLayer::levelComplete();ss::Session::get().complete(this);}
- void onQuit(){ss::Session::get().stop(false);PlayLayer::onQuit();}
- void onExit(){ss::Session::get().stop(false);PlayLayer::onExit();}
- void pauseGame(bool unfocused){auto& s=ss::Session::get();if(s.recording())s.stop(false);PlayLayer::pauseGame(unfocused);}
+ void onQuit(){ss::Session::get().stop(false,"Level quit");PlayLayer::onQuit();}
+ void onExit(){ss::Session::get().stop(false,"Level exited");PlayLayer::onExit();}
+ void pauseGame(bool unfocused){auto& s=ss::Session::get();if(s.recording())s.stop(false,unfocused?"Game lost focus or paused":"Game paused");PlayLayer::pauseGame(unfocused);}
 };
 class $modify(SSScheduler,CCScheduler){
  void update(float dt){auto& s=ss::Session::get();CCScheduler::update(s.dt(dt));s.afterUpdate();}
+};
+class $modify(SSBase,GJBaseGameLayer){
+ void visit(){auto& session=ss::Session::get();if(session.skipPreview(this))return;
+  if(!session.nativeVisit(this)){GJBaseGameLayer::visit();return;}
+  GLint source=0,viewport[4]{},samples=0;glGetIntegerv(ss::gl::FRAMEBUFFER_BINDING,&source);glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(0x80A9,&samples);
+  auto* hud=this->m_uiLayer;bool visible=hud&&hud->isVisible();bool hide=session.hideNativeHud();if(hide&&hud)hud->setVisible(false);
+  GJBaseGameLayer::visit();if(hide&&hud)hud->setVisible(visible);
+  if(session.nativeVisit(this))session.captureNative(source,viewport,samples);
+ }
+};
+class $modify(SSRenderTexture,CCRenderTexture){
+ void end(){CCRenderTexture::end();if(ss::offscreenVisit&&ss::outerCaptureFbo){GLint current=0;glGetIntegerv(ss::gl::FRAMEBUFFER_BINDING,&current);if(GLuint(current)==ss::outerCaptureFbo)glViewport(0,0,ss::outerCaptureW,ss::outerCaptureH);}}
 };
 class $modify(SSDirector,CCDirector){
  void drawScene(){CCDirector::drawScene();ss::Session::get().afterDraw();}

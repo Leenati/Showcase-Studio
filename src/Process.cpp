@@ -41,6 +41,9 @@ struct Process::Impl {
  std::thread worker;std::mutex mutex;std::condition_variable cv;
  std::deque<std::vector<unsigned char>> q;std::vector<std::vector<unsigned char>> freeFrames;bool closing=false;
  std::atomic<bool> bad=false;
+ std::atomic<uint64_t> written=0,frames=0;
+ std::atomic<DWORD> writeError=0;
+ std::string result;
 };
 Process::Process():p(std::make_unique<Impl>()){}
 Process::~Process(){abort();}
@@ -61,7 +64,8 @@ void Process::start(const std::wstring& exe,const Args& args,const std::filesyst
  CloseHandle(pi.hThread);p->proc=pi.hProcess;p->input=wr;
  if(pipe){auto* s=p.get();s->worker=std::thread([s]{
   for(;;){std::vector<unsigned char> frame;{std::unique_lock lock(s->mutex);s->cv.wait(lock,[&]{return s->closing||!s->q.empty();});if(s->q.empty())break;frame=std::move(s->q.front());s->q.pop_front();s->cv.notify_all();}
-   size_t pos=0;while(pos<frame.size()){DWORD done=0;DWORD amount=DWORD(std::min<size_t>(1<<20,frame.size()-pos));if(!WriteFile(s->input,frame.data()+pos,amount,&done,nullptr)||!done){s->bad=true;CloseHandle(s->input);s->input=nullptr;s->cv.notify_all();return;}pos+=done;}
+   size_t pos=0;while(pos<frame.size()){DWORD done=0;DWORD amount=DWORD(std::min<size_t>(1<<20,frame.size()-pos));if(!WriteFile(s->input,frame.data()+pos,amount,&done,nullptr)||!done){s->writeError=GetLastError();s->bad=true;CloseHandle(s->input);s->input=nullptr;s->cv.notify_all();return;}pos+=done;s->written.fetch_add(done,std::memory_order_relaxed);}
+   s->frames.fetch_add(1,std::memory_order_relaxed);
    {std::lock_guard lock(s->mutex);if(s->freeFrames.size()<3)s->freeFrames.push_back(std::move(frame));}
   }CloseHandle(s->input);s->input=nullptr;
  });}
@@ -71,24 +75,39 @@ std::vector<unsigned char> Process::acquire(size_t bytes){
 }
 void Process::push(std::vector<unsigned char>&& frame){
  std::unique_lock lock(p->mutex);
- if(!p->cv.wait_for(lock,std::chrono::seconds(15),[&]{return p->bad||p->closing||p->q.size()<3;}))throw std::runtime_error("Encoder stalled");
- if(p->bad||p->closing||!p->proc||WaitForSingleObject(p->proc,0)==WAIT_OBJECT_0)throw std::runtime_error("Encoder stopped; inspect FFmpeg log");
+ auto last=std::chrono::steady_clock::now();auto bytes=p->written.load();
+ while(p->q.size()>=3&&!p->bad&&!p->closing&&p->proc&&WaitForSingleObject(p->proc,0)==WAIT_TIMEOUT){
+  p->cv.wait_for(lock,std::chrono::milliseconds(250));
+  auto current=p->written.load();if(current!=bytes){bytes=current;last=std::chrono::steady_clock::now();}
+  if(std::chrono::steady_clock::now()-last>=std::chrono::seconds(120))throw std::runtime_error("FFmpeg made no input progress for 120 seconds; check disk and encoder log");
+ }
+ if(p->bad||p->closing||!p->proc||WaitForSingleObject(p->proc,0)!=WAIT_TIMEOUT)throw std::runtime_error("FFmpeg stopped: "+diagnostic());
  p->q.push_back(std::move(frame));p->cv.notify_all();
 }
 bool Process::finish(unsigned timeout){
  if(!p->proc)return false;
  {std::lock_guard lock(p->mutex);p->closing=true;p->cv.notify_all();}
  // Worker closes stdin after draining. If the process is stuck, terminating unblocks WriteFile.
- if(WaitForSingleObject(p->proc,timeout)!=WAIT_OBJECT_0){TerminateProcess(p->proc,1);p->bad=true;}
+ auto last=std::chrono::steady_clock::now();auto bytes=p->written.load();bool timedOut=false;
+ for(;;){
+  auto wait=WaitForSingleObject(p->proc,250);if(wait==WAIT_OBJECT_0)break;
+  auto current=p->written.load();if(current!=bytes){bytes=current;last=std::chrono::steady_clock::now();}
+  if(wait==WAIT_FAILED||std::chrono::steady_clock::now()-last>=std::chrono::milliseconds(timeout)){timedOut=true;TerminateProcess(p->proc,1);p->bad=true;break;}
+ }
  if(p->worker.joinable())p->worker.join();
- DWORD code=1;GetExitCodeProcess(p->proc,&code);bool ok=!p->bad&&code==0;abort();return ok;
+ DWORD code=1;GetExitCodeProcess(p->proc,&code);bool ok=!p->bad&&code==0;
+ p->result=timedOut?"FFmpeg finalization timed out":("FFmpeg exit code "+std::to_string(code)+", pipe error "+std::to_string(p->writeError.load()));
+ abort();return ok;
 }
 void Process::abort() noexcept{
  if(!p)return;
- {std::lock_guard lock(p->mutex);p->closing=true;p->q.clear();p->cv.notify_all();}
+ {std::lock_guard lock(p->mutex);p->closing=true;p->q.clear();p->freeFrames.clear();p->cv.notify_all();}
  if(p->proc&&WaitForSingleObject(p->proc,0)!=WAIT_OBJECT_0)TerminateProcess(p->proc,1);
  if(p->worker.joinable())p->worker.join();
+ {std::lock_guard lock(p->mutex);p->freeFrames.clear();}
  if(p->input){CloseHandle(p->input);p->input=nullptr;}if(p->proc){CloseHandle(p->proc);p->proc=nullptr;}
 }
+std::string Process::diagnostic() const{if(!p->result.empty())return p->result;DWORD code=0;if(p->proc)GetExitCodeProcess(p->proc,&code);return "process exit code "+std::to_string(code)+", pipe error "+std::to_string(p->writeError.load())+", frames written "+std::to_string(p->frames.load());}
+uint64_t Process::framesWritten() const{return p->frames.load();}
 bool Process::failed()const{return p->bad;}
 }

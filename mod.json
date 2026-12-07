@@ -5,7 +5,7 @@
   },
   "id": "showcase.studio",
   "name": "Showcase Studio",
-  "version": "v0.3.0",
+  "version": "v0.4.3",
   "developer": "Showcase Studio",
   "description": "Experimental internal showcase recorder for externally played macros. Video and audio passes.",
   "settings": {
@@ -142,6 +142,86 @@
       "min": -10000,
       "max": 10000,
       "description": "Positive delays audio; negative advances audio. Only applied to manual merge."
+    },
+    "bitrate-mbps": {
+      "name": "Target video bitrate Mbps (0 = CQ / CRF)",
+      "type": "int",
+      "default": 0,
+      "requires-restart": false,
+      "min": 0,
+      "max": 500
+    },
+    "motion-samples": {
+      "name": "Experimental Motion Blur (0=off, 1=2x, 2=4x, 3=8x, 4=16x)",
+      "type": "int",
+      "default": 0,
+      "requires-restart": false,
+      "min": 0,
+      "max": 4,
+      "description": "Uses intermediate game updates. Verify macro sync; PBO is disabled while active."
+    },
+    "motion-shutter": {
+      "name": "Motion Blur shutter (%)",
+      "type": "int",
+      "default": 100,
+      "requires-restart": false,
+      "min": 0,
+      "max": 100
+    },
+    "music-volume": {
+      "name": "Capture music volume (%)",
+      "type": "int",
+      "default": 100,
+      "requires-restart": false,
+      "min": 0,
+      "max": 100
+    },
+    "effects-volume": {
+      "name": "Capture sound effects volume (%)",
+      "type": "int",
+      "default": 100,
+      "requires-restart": false,
+      "min": 0,
+      "max": 100
+    },
+    "skip-preview": {
+      "name": "Experimental: suppress duplicate on-screen level rendering",
+      "type": "bool",
+      "default": false,
+      "requires-restart": false,
+      "description": "Turn off if shaders or other mods behave unexpectedly."
+    },
+    "auto-arm-audio": {
+      "name": "Arm audio automatically after successful video",
+      "type": "bool",
+      "default": false,
+      "requires-restart": false,
+      "description": "Restart the same level with the same macro at normal speed to begin the audio pass."
+    },
+    "preset-name-1": {
+      "name": "User preset 1 name",
+      "type": "string",
+      "default": "Slot 1",
+      "requires-restart": false
+    },
+    "preset-name-2": {
+      "name": "User preset 2 name",
+      "type": "string",
+      "default": "Slot 2",
+      "requires-restart": false
+    },
+    "preset-name-3": {
+      "name": "User preset 3 name",
+      "type": "string",
+      "default": "Slot 3",
+      "requires-restart": false
+    },
+    "shader-safe": {
+      "name": "Shader-safe native capture",
+      "type": "bool",
+      "default": true,
+      "requires-restart": false,
+      "description": "Capture the original game-layer framebuffer before overlays. Output is scaled from the game resolution; SSAA and skip preview are inactive. Disable for experimental offscreen rendering."
     }
   }
 }
