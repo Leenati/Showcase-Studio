@@ -1,4 +1,4 @@
-name: Build Showcase Studio (GD 2.2081)
+name: Build Showcase Studio (GD 2.2081 and 2.2091)
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +13,14 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gd: '2.2081'
+            sdk: v5.10.1
+          - gd: '2.2091'
+            sdk: v6.0.0
     steps:
       - uses: actions/checkout@v4
       - name: Configure portable core tests
@@ -21,14 +29,24 @@ jobs:
         run: cmake --build core-build --config Release
       - name: Run portable core tests
         run: ctest --test-dir core-build -C Release --output-on-failure
+      - name: Prepare target manifest
+        shell: pwsh
+        env:
+          TARGET_GD: ${{ matrix.gd }}
+          TARGET_SDK: ${{ matrix.sdk }}
+        run: |
+          $mod = Get-Content mod.json -Raw | ConvertFrom-Json
+          $mod.gd.win = $env:TARGET_GD
+          $mod.geode = $env:TARGET_SDK.TrimStart('v')
+          $mod | ConvertTo-Json -Depth 100 | Set-Content mod.json -Encoding utf8
       - uses: geode-sdk/build-geode-mod@main
         id: geode
         with:
           target: Win64
-          sdk: v5.10.1
+          sdk: ${{ matrix.sdk }}
       - uses: actions/upload-artifact@v4
         with:
-          name: showcase-studio-win64
+          name: showcase-studio-win64-gd${{ matrix.gd }}
           path: ${{ steps.geode.outputs.build-output }}
           if-no-files-found: error
   publish:
@@ -41,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: showcase-studio-win64
+          pattern: showcase-studio-win64-gd*
           path: release-artifacts
       - name: Publish stable release
         env:
@@ -53,6 +71,12 @@ jobs:
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           notes="docs/releases/$version.md"
           test -s "$notes"
-          mapfile -d '' files < <(find release-artifacts -type f -name '*.geode' -print0)
-          [[ "${#files[@]}" == 1 ]]
-          gh release create "$version" "${files[0]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Showcase Studio $version" --notes-file "$notes"
+          files=()
+          for gd in 2.2081 2.2091; do
+            mapfile -d '' found < <(find "release-artifacts/showcase-studio-win64-gd$gd" -type f -name '*.geode' -print0)
+            [[ "${#found[@]}" == 1 ]]
+            dest="showcase.studio-gd$gd.geode"
+            cp "${found[0]}" "$dest"
+            files+=("$dest")
+          done
+          gh release create "$version" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Showcase Studio $version" --notes-file "$notes"
