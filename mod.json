@@ -5,7 +5,7 @@
   },
   "id": "showcase.studio",
   "name": "Showcase Studio",
-  "version": "v0.4.0",
+  "version": "v0.4.1",
   "developer": "Showcase Studio",
   "description": "Experimental internal showcase recorder for externally played macros. Video and audio passes.",
   "settings": {
