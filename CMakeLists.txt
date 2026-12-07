@@ -38,7 +38,17 @@ string(JSON SHOWCASE_MANIFEST_GD GET "${SHOWCASE_MANIFEST}" gd win)
 if(NOT SHOWCASE_MANIFEST_GD STREQUAL GEODE_GD_VERSION)
   message(FATAL_ERROR "Manifest targets ${SHOWCASE_MANIFEST_GD}; prepare mod.json for ${GEODE_GD_VERSION} first")
 endif()
-add_library(${PROJECT_NAME} SHARED src/main.cpp src/Process.cpp src/ui/StudioPopup.cpp)
+add_library(${PROJECT_NAME} SHARED
+  src/main.cpp
+  src/Process.cpp
+  src/ui/StudioPopup.cpp
+  src/hooks/PlayLayer.cpp
+  src/hooks/Scheduler.cpp
+  src/hooks/GameLayer.cpp
+  src/hooks/RenderTexture.cpp
+  src/hooks/Director.cpp
+  src/hooks/PauseLayer.cpp
+)
 target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN SHOWCASE_GEODE6=${SHOWCASE_GEODE6})
 target_link_libraries(${PROJECT_NAME} opengl32)
 setup_geode_mod(${PROJECT_NAME})

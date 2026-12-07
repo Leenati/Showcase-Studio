@@ -1,15 +1,20 @@
-BasedOnStyle: LLVM
+BasedOnStyle: Google
 Language: Cpp
 IndentWidth: 4
 ContinuationIndentWidth: 4
-ColumnLimit: 110
-BreakBeforeBraces: Attach
+TabWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
+AlignAfterOpenBracket: BlockIndent
+BinPackParameters: false
+DerivePointerAlignment: false
+PointerAlignment: Left
 AllowShortBlocksOnASingleLine: Never
-AllowShortFunctionsOnASingleLine: None
+AllowShortFunctionsOnASingleLine: Inline
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
-NamespaceIndentation: None
-PointerAlignment: Left
-DerivePointerAlignment: false
+SpaceBeforeCpp11BracedList: true
+FixNamespaceComments: true
+# Existing source files sometimes depend on the ordering of platform/SDK headers.
+# Group their includes explicitly rather than automatically changing their order.
 SortIncludes: Never
-AccessModifierOffset: -4

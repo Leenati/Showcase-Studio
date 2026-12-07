@@ -5,6 +5,7 @@ on:
     branches: [develop]
     paths:
       - '.github/workflows/format.yml'
+      - '.clang-format'
 permissions:
   contents: write
   actions: write
