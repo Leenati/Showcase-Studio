@@ -69,13 +69,15 @@ jobs:
           set -euo pipefail
           version="$(jq -er '.version' mod.json)"
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mod_id="$(jq -er '.id' mod.json)"
+          [[ "$mod_id" =~ ^[a-z0-9_-]+\.[a-z0-9_-]+$ ]]
           notes="docs/releases/$version.md"
           test -s "$notes"
           files=()
           for gd in 2.2081 2.2091; do
             mapfile -d '' found < <(find "release-artifacts/showcase-studio-win64-gd$gd" -type f -name '*.geode' -print0)
             [[ "${#found[@]}" == 1 ]]
-            dest="showcase.studio-gd$gd.geode"
+            dest="$mod_id-gd$gd.geode"
             cp "${found[0]}" "$dest"
             files+=("$dest")
           done
