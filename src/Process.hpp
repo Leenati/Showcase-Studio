@@ -11,7 +11,9 @@ public:
  void start(const std::wstring& exe,const Args& args,const std::filesystem::path& log,bool pipe);
  std::vector<unsigned char> acquire(size_t bytes);
  void push(std::vector<unsigned char>&& frame);
- bool finish(unsigned timeoutMs=30000);
+ bool finish(unsigned timeoutMs=120000);
+ std::string diagnostic() const;
+ uint64_t framesWritten() const;
  void abort() noexcept;
  bool failed()const;
 };
