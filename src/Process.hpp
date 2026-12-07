@@ -14,6 +14,7 @@ public:
  bool finish(unsigned timeoutMs=120000);
  std::string diagnostic() const;
  uint64_t framesWritten() const;
+ bool resourcesReleased() const;
  void abort() noexcept;
  bool failed()const;
 };
