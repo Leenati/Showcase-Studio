@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ShowcaseStudio VERSION 0.1.0 LANGUAGES CXX)
+project(ShowcaseStudio VERSION 0.3.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(SHOWCASE_CORE_ONLY "Build portable tests instead of the Geode mod" OFF)
