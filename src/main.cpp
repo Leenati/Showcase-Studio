@@ -31,7 +31,7 @@ namespace ss {
 static Config settings(){
  auto* m=Mod::get();int p=int(m->getSettingValue<int64_t>("preset"));auto c=preset(p);
  if(p==3){c.width=int(m->getSettingValue<int64_t>("width"));c.height=int(m->getSettingValue<int64_t>("height"));c.fps=int(m->getSettingValue<int64_t>("fps"));c.codec=Codec(m->getSettingValue<int64_t>("encoder"));c.quality=int(m->getSettingValue<int64_t>("quality"));}
- c.tail=int(m->getSettingValue<int64_t>("tail"));c.hideHud=m->getSettingValue<bool>("hide-hud");c.hideAudio=m->getSettingValue<bool>("hide-audio-graphics");c.autoMerge=m->getSettingValue<bool>("auto-merge");c.pbo=m->getSettingValue<bool>("pbo");c.progress=m->getSettingValue<bool>("show-progress");c.supersample=int(m->getSettingValue<int64_t>("supersample"));c.nvencPreset=int(m->getSettingValue<int64_t>("nvenc-preset"));c.validate();return c;
+ c.tail=int(m->getSettingValue<int64_t>("tail"));c.hideHud=m->getSettingValue<bool>("hide-hud");c.hideAudio=m->getSettingValue<bool>("hide-audio-graphics");c.autoMerge=m->getSettingValue<bool>("auto-merge");c.pbo=m->getSettingValue<bool>("pbo");c.progress=m->getSettingValue<bool>("show-progress");c.supersample=int(m->getSettingValue<int64_t>("supersample"));c.nvencPreset=int(m->getSettingValue<int64_t>("nvenc-preset"));c.bitrate=int(m->getSettingValue<int64_t>("bitrate-mbps"));c.motionSamples=1<<std::clamp(int(m->getSettingValue<int64_t>("motion-samples")),0,4);c.shutter=int(m->getSettingValue<int64_t>("motion-shutter"));c.music=int(m->getSettingValue<int64_t>("music-volume"));c.effects=int(m->getSettingValue<int64_t>("effects-volume"));c.skipPreview=m->getSettingValue<bool>("skip-preview");c.validate();return c;
 }
 static std::wstring exe(){return fs::u8path(Mod::get()->getSettingValue<std::string>("ffmpeg")).wstring();}
 // Dynamically load modern GL entry points from the active game context, independently of GLEW linkage.
@@ -51,6 +51,7 @@ class Target {
  using Blit=void(APIENTRY*)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
  gl::Gen genBuffers=nullptr;gl::Del delBuffers=nullptr;BufferData bufferData=nullptr;MapBufferRange mapBuffer=nullptr;UnmapBuffer unmapBuffer=nullptr;Blit blit=nullptr;
  std::array<GLuint,3> buffers{};size_t head=0,pending=0;bool async=false;
+ TemporalAccumulator temporal;std::vector<unsigned char> temporalFrame;int samples=1;
  size_t bytes()const{return size_t(w)*h*4;}
  void colorTexture(GLuint& t,int width,int height){
   glGenTextures(1,&t);glBindTexture(GL_TEXTURE_2D,t);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -71,10 +72,10 @@ public:
  size_t pendingFrames()const{return pending;}
  void close(){
   if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);}
-  buffers={};head=pending=0;async=false;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
+  buffers={};head=pending=0;async=false;temporal.clear();temporalFrame.clear();samples=1;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
  }
  void open(Config c){
-  close();api=std::make_unique<gl::API>();w=c.width;h=c.height;rw=c.renderWidth();rh=c.renderHeight();GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);GLint maxR=0;glGetIntegerv(0x84E8,&maxR);
+  close();samples=c.samples();api=std::make_unique<gl::API>();w=c.width;h=c.height;rw=c.renderWidth();rh=c.renderHeight();GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);GLint maxR=0;glGetIntegerv(0x84E8,&maxR);
   if(rw>max||rh>max||rw>maxR||rh>maxR)throw std::runtime_error("Supersampling exceeds GPU texture or renderbuffer limit");
   if(rw!=w||rh!=h)blit=gl::load<Blit>("glBlitFramebuffer");
   GLint draw=0,read=0,oldTex=0,oldR=0,oldPack=0;glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex);glGetIntegerv(gl::RENDERBUFFER_BINDING,&oldR);glGetIntegerv(gl::PACK_BUFFER_BINDING,&oldPack);
@@ -85,7 +86,7 @@ public:
   auto status=api->check(gl::FRAMEBUFFER);
   if(status==gl::COMPLETE&&(rw!=w||rh!=h)){api->genF(1,&resolveFbo);api->bindF(gl::FRAMEBUFFER,resolveFbo);colorTexture(resolveTex,w,h);status=api->check(gl::FRAMEBUFFER);}
   auto allocError=glGetError();
-  if(status==gl::COMPLETE&&allocError==GL_NO_ERROR&&c.pbo){
+  if(status==gl::COMPLETE&&allocError==GL_NO_ERROR&&c.pbo&&samples==1){
    try{
     genBuffers=gl::load<gl::Gen>("glGenBuffers");delBuffers=gl::load<gl::Del>("glDeleteBuffers");bufferData=gl::load<BufferData>("glBufferData");mapBuffer=gl::load<MapBufferRange>("glMapBufferRange");unmapBuffer=gl::load<UnmapBuffer>("glUnmapBuffer");
     genBuffers(GLsizei(buffers.size()),buffers.data());
@@ -96,9 +97,9 @@ public:
   api->bindBuffer(gl::PACK_BUFFER,oldPack);api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);api->bindR(gl::RENDERBUFFER,oldR);glBindTexture(GL_TEXTURE_2D,oldTex);
   if(status!=gl::COMPLETE||allocError!=GL_NO_ERROR){close();throw std::runtime_error("Offscreen framebuffer allocation failed; lower supersampling or resolution");}
  }
- void frame(PlayLayer* layer,bool hideHud,Process& encoder){
+ void frame(PlayLayer* layer,bool hideHud,Process& encoder,bool lastSample=true){
   if(async&&pending==buffers.size())collect(encoder);
-  std::vector<unsigned char> pixels;if(!async)pixels=encoder.acquire(bytes());
+  std::vector<unsigned char> pixels;if(!async){if(samples>1){pixels.swap(temporalFrame);pixels.resize(bytes());}else pixels=encoder.acquire(bytes());}
   GLint draw=0,read=0,vp[4]{},pack=0,packBuffer=0,rowLength=0,skipRows=0,skipPixels=0;GLfloat clear[4]{};GLboolean color[4]{},depthMask{};auto scissor=glIsEnabled(GL_SCISSOR_TEST);glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_VIEWPORT,vp);glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetIntegerv(gl::PACK_BUFFER_BINDING,&packBuffer);glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);glGetBooleanv(GL_COLOR_WRITEMASK,color);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
   api->bindF(gl::FRAMEBUFFER,fbo);glViewport(0,0,rw,rh);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
   auto* hud=layer->m_uiLayer;bool wasVisible=hud&&hud->isVisible();if(hideHud&&hud)hud->setVisible(false);
@@ -109,7 +110,7 @@ public:
   glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,async?nullptr:pixels.data());auto err=glGetError();
   api->bindBuffer(gl::PACK_BUFFER,packBuffer);glPixelStorei(GL_PACK_ALIGNMENT,pack);glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);glViewport(vp[0],vp[1],vp[2],vp[3]);if(scissor)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);glColorMask(color[0],color[1],color[2],color[3]);glDepthMask(depthMask);glClearColor(clear[0],clear[1],clear[2],clear[3]);
   if(err!=GL_NO_ERROR)throw std::runtime_error("OpenGL error during capture: "+std::to_string(err));
-  if(async)++pending;else encoder.push(std::move(pixels));
+  if(async)++pending;else if(samples>1){temporal.add(pixels);if(lastSample){temporal.finish(pixels);encoder.push(std::move(pixels));}else temporalFrame.swap(pixels);}else encoder.push(std::move(pixels));
  }
  void flush(Process& encoder){while(pending)collect(encoder);}
 };
@@ -127,7 +128,7 @@ class AudioTap {
  }
 public:
  static AudioTap& instance(){static auto* a=new AudioTap;return *a;}
- void open(const fs::path& file){
+ void open(const fs::path& file,int musicPercent,int effectsPercent){
   engine=FMODAudioEngine::sharedEngine();if(!engine||!engine->m_system)throw std::runtime_error("FMOD unavailable");auto* sys=engine->m_system;
   int hz=0,channels=0;FMOD_SPEAKERMODE mode=FMOD_SPEAKERMODE_DEFAULT;
   if(sys->getSoftwareFormat(&hz,&mode,&channels)!=FMOD_OK||hz<=0||mode!=FMOD_SPEAKERMODE_STEREO)throw std::runtime_error("FMOD mixer must use stereo output");
@@ -136,7 +137,7 @@ public:
   FMOD_DSP_DESCRIPTION desc{};desc.pluginsdkversion=FMOD_PLUGIN_SDK_VERSION;std::strcpy(desc.name,"Showcase PCM tap");desc.version=1;desc.numinputbuffers=1;desc.numoutputbuffers=1;desc.read=&capture;
   if(sys->createDSP(&desc,&dsp)!=FMOD_OK||!dsp)throw std::runtime_error("FMOD createDSP failed");
   if(master->addDSP(FMOD_CHANNELCONTROL_DSP_TAIL,dsp)!=FMOD_OK)throw std::runtime_error("FMOD addDSP failed");
-  music=engine->getBackgroundMusicVolume();sfx=engine->getEffectsVolume();volumeSet=true;engine->setBackgroundMusicVolume(1);engine->setEffectsVolume(1);enabled=true;
+  music=engine->getBackgroundMusicVolume();sfx=engine->getEffectsVolume();volumeSet=true;engine->setBackgroundMusicVolume(float(musicPercent)/100.f);engine->setEffectsVolume(float(effectsPercent)/100.f);enabled=true;
  }
  void drain(){if(bad)throw std::runtime_error("Audio overflow or unsupported channel layout");auto t=tail.load(std::memory_order_relaxed),h=head.load(std::memory_order_acquire);auto n=size_t(h-t);size_t first=std::min(n,CAP-size_t(t%CAP));if(first)wav.write(ring.data()+t%CAP,first);if(n>first)wav.write(ring.data(),n-first);tail.store(h,std::memory_order_release);}
  double close(){enabled=false;if(dsp){if(master)master->removeDSP(dsp);dsp->release();dsp=nullptr;}master=nullptr;if(volumeSet&&engine){engine->setBackgroundMusicVolume(music);engine->setEffectsVolume(sfx);}volumeSet=false;engine=nullptr;if(!wavOpen)return 0;wavOpen=false;try{drain();}catch(...){wav.close();throw;}wav.close();return wav.seconds();}
@@ -144,7 +145,7 @@ public:
 enum class State{Idle,ArmVideo,ArmAudio,Video,Audio};
 struct Pass {fs::path dir,video,audio;std::string fingerprint;int id=0;double videoSec=0;bool complete=false,lossless=false,audioComplete=false;int tail=5;double audioSec=0;std::wstring name=L"level-untitled";};
 class Session {
- State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;Clock::time_point endTime,started,lastStatus;
+ State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;int sampleIndex=0;Clock::time_point endTime,started,lastStatus;
  CCLabelBMFont* status=nullptr;uint64_t lastFrames=0;
  void clearStatus(){if(status){status->removeFromParent();status->release();status=nullptr;}}
  void report(){
@@ -154,7 +155,7 @@ class Session {
   if(!status){status=CCLabelBMFont::create("","bigFont.fnt");status->retain();status->setScale(.36f);status->setAnchorPoint({0,1});auto size=director->getWinSize();status->setPosition({5,size.height-5});scene->addChild(status,10000);}
   std::ostringstream line;line<<std::fixed<<std::setprecision(1);
   line<<(video()?(target.asynchronous()?"PBO":"COMPAT"):"AUDIO")<<" | "<<std::clamp(active->getCurrentPercent(),0.f,100.f)<<"% | "<<elapsed<<"s";
-  if(video())line<<" | "<<rate<<" FPS | "<<frames<<" frames";status->setString(line.str().c_str());
+  if(video())line<<" | "<<rate<<" FPS | "<<frames<<" frames"<<(c.samples()>1?" | MB":"");status->setString(line.str().c_str());
  }
  std::wstring nameFor(PlayLayer* layer){try{if(layer&&layer->m_level)return safeLevelName(fs::u8path(layer->m_level->m_levelName.c_str()).wstring());}catch(...){}return L"level-untitled";}
  fs::path makeDir(PlayLayer* layer){auto root=Mod::get()->getSaveDir()/"captures";auto custom=Mod::get()->getSettingValue<std::string>("output-dir");if(!custom.empty()){auto requested=fs::u8path(custom);root=requested.is_absolute()?requested:Mod::get()->getSaveDir()/requested;}fs::create_directories(root);auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();for(int i=0;i<1000;++i){auto dir=root/(nameFor(layer)+L"-"+std::to_wstring(stamp)+L"-"+std::to_wstring(i));if(fs::create_directory(dir))return dir;}throw std::runtime_error("Cannot create capture directory");}
@@ -167,21 +168,23 @@ public:
  bool audio()const{return state==State::Audio;}
  bool armed()const{return state==State::ArmVideo||state==State::ArmAudio;}
  bool recording()const{return video()||audio();}
- float dt(float orig)const{return video()?1.f/float(c.fps):orig;}
+ float dt(float orig)const{return video()?1.f/float(c.fps*c.samples()):orig;}
+ bool skipPreview()const{return video()&&readyFrame&&c.skipPreview&&active&&PlayLayer::get()==active;}
+ PlayLayer* previewLayer()const{return active;}
  void arm(bool a){if(recording())stop(false);state=a?State::ArmAudio:State::ArmVideo;log::info("Showcase: {} armed; restart level",a?"audio":"video");}
  void begin(PlayLayer* layer){
   if(recording()){stop(false);return;}if(!armed())return;
-  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;started=lastStatus=Clock::now();
+  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;started=lastStatus=Clock::now();
   try{c=settings();int id=levelId(layer);
    if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");target.open(c);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);}
-   else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";if(fs::exists(pass.audio))throw std::runtime_error("Audio pass already exists; record a new video first");pass.audioComplete=false;AudioTap::instance().open(pass.audio);}
+   else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";for(int i=1;fs::exists(pass.audio);++i){if(i>999)throw std::runtime_error("Too many audio retries");pass.audio=pass.dir/("audio-"+std::to_string(i)+".wav");}pass.audioComplete=false;AudioTap::instance().open(pass.audio,c.music,c.effects);}
    log::info("Showcase: capture started, level {}",id);
   }catch(const std::exception& e){fail(e);}
  }
  void afterReset(PlayLayer* layer){if(audio()&&active==layer&&c.hideAudio){wasVisible=layer->isVisible();hidden=true;layer->setVisible(false);}}
  void complete(PlayLayer* layer){if(recording()&&active==layer&&!ending){ending=true;endFrame=frames+uint64_t(c.tail)*c.fps;endTime=Clock::now()+std::chrono::seconds(c.tail);}}
  void afterUpdate(){if(video())readyFrame=true;if(audio()){try{AudioTap::instance().drain();if(ending&&Clock::now()>=endTime)stop(true);else report();}catch(const std::exception& e){fail(e);}}}
- void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false);return;}try{target.frame(active,c.hideHud,encoder);++frames;if(ending&&frames>=endFrame)stop(true);else report();}catch(const std::exception& e){fail(e);}}
+ void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false);return;}try{++sampleIndex;bool last=sampleIndex==c.samples();if(sampleIndex>c.samples()-c.exposureSamples())target.frame(active,c.hideHud,encoder,last);if(last){sampleIndex=0;++frames;if(ending&&frames>=endFrame){stop(true);return;}}report();}catch(const std::exception& e){fail(e);}}
  std::string mergeLast(bool manual){
   if(recording())return "Finish the current capture first.";
   try{
@@ -334,7 +337,7 @@ class $modify(SSScheduler,CCScheduler){
  void update(float dt){auto& s=ss::Session::get();CCScheduler::update(s.dt(dt));s.afterUpdate();}
 };
 class $modify(SSDirector,CCDirector){
- void drawScene(){CCDirector::drawScene();ss::Session::get().afterDraw();}
+ void drawScene(){auto& session=ss::Session::get();auto* layer=session.skipPreview()?session.previewLayer():nullptr;bool visible=layer&&layer->isVisible();if(layer)layer->setVisible(false);CCDirector::drawScene();if(layer&&PlayLayer::get()==layer)layer->setVisible(visible);session.afterDraw();}
 };
 class $modify(SSPause,PauseLayer){
  void customSetup(){
