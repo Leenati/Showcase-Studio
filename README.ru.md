@@ -27,6 +27,8 @@
 
 ## Установка
 
+> Если вы использовали тестовые сборки с ID `showcase.studio`, удалите старый мод перед установкой новой сборки `leenati.showcase-studio`. Настройки и история не переносятся автоматически. Старые записи остаются в папке данных старого мода; сохраните их перед очисткой данных.
+
 1. Скачайте файл `.geode` из [последнего стабильного релиза](https://github.com/Leenati/Showcase-Studio/releases).
 2. Установите его через Geode или поместите в папку `geode/mods` и перезапустите игру.
 3. Скачайте сборку FFmpeg для Windows со [страницы загрузки FFmpeg](https://ffmpeg.org/download.html#build-windows). Распакуйте её и поместите `ffmpeg.exe` рядом с `GeometryDash.exe`, добавьте папку FFmpeg в PATH либо укажите полный путь к файлу в **Tools → Advanced / paths**.
