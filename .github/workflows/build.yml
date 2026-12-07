@@ -2,7 +2,7 @@ name: Build Showcase Studio (GD 2.2081)
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, showcase-v0.3.0]
 permissions:
   contents: read
 jobs:
@@ -10,6 +10,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configure portable core tests
+        run: cmake -S . -B core-build -DSHOWCASE_CORE_ONLY=ON
+      - name: Build portable core tests
+        run: cmake --build core-build --config Release
+      - name: Run portable core tests
+        run: ctest --test-dir core-build -C Release --output-on-failure
       - uses: geode-sdk/build-geode-mod@main
         id: geode
         with:
