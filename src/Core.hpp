@@ -100,6 +100,16 @@ inline Args encoderCheckArgs(Config c){
 // A paused video session keeps its encoder and sample index, but captures no frames.
 inline bool captureTick(bool video,bool hasLayer,bool paused){return video&&hasLayer&&!paused;}
 inline bool ignoreFocusPause(bool video,bool enabled,bool unfocused){return video&&enabled&&unfocused;}
+// onExit is a scene-lifecycle event, not necessarily a level quit.
+// A detached layer may return after pause/resume or a scene transition.
+enum class LayerPresence { Running, Waiting, Gone };
+inline LayerPresence layerPresence(bool alive,bool current,bool running,bool paused,bool transitioning,bool graceExpired){
+ if(!alive)return LayerPresence::Gone;
+ if(transitioning)return LayerPresence::Waiting;
+ if(current&&running)return LayerPresence::Running;
+ if(paused||!graceExpired)return LayerPresence::Waiting;
+ return LayerPresence::Gone;
+}
 inline Args mergeArgs(std::wstring v,std::wstring a,std::wstring o,bool lossless,double offset=0){
  Args r={L"-hide_banner",L"-loglevel",L"warning",L"-nostdin",L"-n",L"-i",std::move(v)};
  std::wstring filter=L"apad";
