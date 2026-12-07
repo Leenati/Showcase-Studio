@@ -72,7 +72,7 @@ public:
  size_t pendingFrames()const{return pending;}
  void close(){
   if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);}
-  buffers={};head=pending=0;async=false;temporal.clear();temporalFrame.clear();samples=1;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
+  buffers={};head=pending=0;async=false;temporal=TemporalAccumulator{};std::vector<unsigned char>().swap(temporalFrame);samples=1;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
  }
  void open(Config c){
   close();samples=c.samples();api=std::make_unique<gl::API>();w=c.width;h=c.height;rw=c.renderWidth();rh=c.renderHeight();GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);GLint maxR=0;glGetIntegerv(0x84E8,&maxR);
@@ -99,7 +99,7 @@ public:
  }
  void frame(PlayLayer* layer,bool hideHud,Process& encoder,bool lastSample=true){
   if(async&&pending==buffers.size())collect(encoder);
-  std::vector<unsigned char> pixels;if(!async){if(samples>1){pixels.swap(temporalFrame);pixels.resize(bytes());}else pixels=encoder.acquire(bytes());}
+  std::vector<unsigned char> pixels;if(!async){if(samples>1){pixels.swap(temporalFrame);if(pixels.empty())pixels=encoder.acquire(bytes());else pixels.resize(bytes());}else pixels=encoder.acquire(bytes());}
   GLint draw=0,read=0,vp[4]{},pack=0,packBuffer=0,rowLength=0,skipRows=0,skipPixels=0;GLfloat clear[4]{};GLboolean color[4]{},depthMask{};auto scissor=glIsEnabled(GL_SCISSOR_TEST);glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_VIEWPORT,vp);glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetIntegerv(gl::PACK_BUFFER_BINDING,&packBuffer);glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);glGetBooleanv(GL_COLOR_WRITEMASK,color);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
   api->bindF(gl::FRAMEBUFFER,fbo);glViewport(0,0,rw,rh);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
   auto* hud=layer->m_uiLayer;bool wasVisible=hud&&hud->isVisible();if(hideHud&&hud)hud->setVisible(false);
@@ -198,10 +198,28 @@ public:
    log::info("Showcase: merged successfully");return {};
   }catch(const std::exception& e){return e.what();}
  }
+ void showHistory(){
+  std::string info;auto* m=Mod::get();
+  for(int i=0;i<5;++i){auto item=m->getSavedValue<std::string>("history-"+std::to_string(i),"");if(!item.empty())info+=item+"\n";}
+  if(info.empty())info="No completed video captures yet.";
+  FLAlertLayer::create("Recent captures",info.c_str(),"OK")->show();
+ }
+ void recordHistory(){
+  auto* m=Mod::get();
+  std::ostringstream line;line<<std::fixed<<std::setprecision(1);
+  auto name=pass.name;std::string ascii;for(wchar_t ch:name)ascii+=ch>=32&&ch<127?char(ch):'?';
+  auto elapsed=std::chrono::duration<double>(Clock::now()-started).count();
+  line<<ascii<<" | "<<c.width<<"x"<<c.height<<" "<<c.fps<<"fps | "<<double(frames)/std::max(.001,elapsed)<<" render fps";
+  auto item=line.str();
+  for(int i=4;i>0;--i)m->setSavedValue<std::string>("history-"+std::to_string(i),m->getSavedValue<std::string>("history-"+std::to_string(i-1),""));
+  m->setSavedValue<std::string>("history-0",item);
+  auto result=m->saveData();if(result.isErr())log::warn("Showcase: history save failed");
+  log::info("Showcase: benchmark {}",item);
+ }
  void stop(bool completed){
   auto old=state;state=State::Idle;readyFrame=false;clearStatus();
   if(hidden&&active)active->setVisible(wasVisible);hidden=false;active=nullptr;
-  if(old==State::Video){try{if(completed)target.flush(encoder);else frames-=std::min<uint64_t>(frames,target.pendingFrames());target.close();bool ok=encoder.finish();pass.complete=ok&&completed&&frames>0;pass.videoSec=double(frames)/c.fps;log::info("Showcase: {} frames, {} seconds, complete={}",frames,pass.videoSec,pass.complete);}catch(const std::exception& e){target.close();encoder.abort();pass.complete=false;log::error("Showcase: finalizing video: {}",e.what());}}
+  if(old==State::Video){try{if(completed)target.flush(encoder);else frames-=std::min<uint64_t>(frames,target.pendingFrames());target.close();bool ok=encoder.finish();pass.complete=ok&&completed&&frames>0;pass.videoSec=double(frames)/c.fps;log::info("Showcase: {} frames, {} seconds, complete={}",frames,pass.videoSec,pass.complete);if(pass.complete){recordHistory();if(Mod::get()->getSettingValue<bool>("auto-arm-audio")){state=State::ArmAudio;log::info("Showcase: audio armed; restart the same macro at normal speed");}}}catch(const std::exception& e){target.close();encoder.abort();pass.complete=false;log::error("Showcase: finalizing video: {}",e.what());}}
   if(old==State::Audio){try{double sec=AudioTap::instance().close();pass.audioSec=sec;pass.audioComplete=completed&&sec>0;log::info("Showcase: audio {} seconds, complete={}",sec,completed);if(completed&&pass.complete&&c.autoMerge){auto error=mergeLast(false);if(!error.empty())log::warn("Showcase: {}",error);}}catch(const std::exception& e){pass.audioComplete=false;log::error("Showcase: audio/merge: {}",e.what());}}
  }
 };
@@ -215,6 +233,7 @@ class StudioPopup : public geode::Popup {
  CCLabelBMFont* optionsLabel=nullptr;
  CCLabelBMFont* modeLabel=nullptr;CCLabelBMFont* ssaaLabel=nullptr;CCLabelBMFont* nvencLabel=nullptr;CCLabelBMFont* slotLabel=nullptr;
  bool pbo=false,progress=true;int supersample=0,nvencPreset=6,slot=1;
+ Config advanced;CCLabelBMFont* motionLabel=nullptr;
  Codec codec=Codec::Hevc;
  bool hud=false,hideAudio=true,merge=true;
  void label(const char* title,float x,float y,float scale=.38f){
@@ -233,19 +252,19 @@ class StudioPopup : public geode::Popup {
   optionsLabel->setString(info.c_str());
   modeLabel->setString(pbo?"Performance":"Compatibility");
   static const char* aa[]={"SSAA 1x","SSAA 1.5x","SSAA 2x"};ssaaLabel->setString(aa[supersample]);
-  nvencLabel->setString(("NVENC P"+std::to_string(nvencPreset)).c_str());slotLabel->setString(("Slot "+std::to_string(slot)).c_str());
+  nvencLabel->setString(("NVENC P"+std::to_string(nvencPreset)).c_str());auto name=Mod::get()->getSettingValue<std::string>("preset-name-"+std::to_string(slot));if(name.empty())name="Slot "+std::to_string(slot);slotLabel->setString(name.c_str());slotLabel->limitLabelWidth(78,.36f,.18f);motionLabel->setString(advanced.samples()==1?"MB off":("MB "+std::to_string(advanced.samples())+"x").c_str());
  }
  void load(Config c){
   int values[]={c.width,c.height,c.fps,c.quality,c.tail};
   for(size_t i=0;i<inputs.size();++i)inputs[i]->setString(std::to_string(values[i]).c_str());
-  codec=c.codec;hud=c.hideHud;hideAudio=c.hideAudio;merge=c.autoMerge;pbo=c.pbo;progress=c.progress;supersample=c.supersample;nvencPreset=c.nvencPreset;refresh();
+  advanced=c;codec=c.codec;hud=c.hideHud;hideAudio=c.hideAudio;merge=c.autoMerge;pbo=c.pbo;progress=c.progress;supersample=c.supersample;nvencPreset=c.nvencPreset;refresh();
  }
  Config read(){
    int v[5]{};
    for(size_t i=0;i<inputs.size();++i){
     std::string raw=inputs[i]->getString().c_str();size_t used=0;v[i]=std::stoi(raw,&used);if(used!=raw.size())throw std::runtime_error("Invalid number");
    }
-   Config c;c.width=v[0];c.height=v[1];c.fps=v[2];c.quality=v[3];c.tail=v[4];c.codec=codec;c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;c.validate();return c;
+   Config c=advanced;c.width=v[0];c.height=v[1];c.fps=v[2];c.quality=v[3];c.tail=v[4];c.codec=codec;c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;c.validate();return c;
  }
  bool apply(){
   if(Session::get().recording())return false;
@@ -253,6 +272,7 @@ class StudioPopup : public geode::Popup {
    m->setSettingValue<int64_t>("width",c.width);m->setSettingValue<int64_t>("height",c.height);m->setSettingValue<int64_t>("fps",c.fps);m->setSettingValue<int64_t>("quality",c.quality);m->setSettingValue<int64_t>("tail",c.tail);m->setSettingValue<int64_t>("encoder",int(c.codec));
    m->setSettingValue<bool>("hide-hud",c.hideHud);m->setSettingValue<bool>("hide-audio-graphics",c.hideAudio);m->setSettingValue<bool>("auto-merge",c.autoMerge);
    m->setSettingValue<bool>("pbo",c.pbo);m->setSettingValue<bool>("show-progress",c.progress);m->setSettingValue<int64_t>("supersample",c.supersample);m->setSettingValue<int64_t>("nvenc-preset",c.nvencPreset);
+   m->setSettingValue<int64_t>("bitrate-mbps",c.bitrate);m->setSettingValue<int64_t>("motion-samples",c.motionSamples==16?4:c.motionSamples==8?3:c.motionSamples==4?2:c.motionSamples==2?1:0);m->setSettingValue<int64_t>("motion-shutter",c.shutter);m->setSettingValue<int64_t>("music-volume",c.music);m->setSettingValue<int64_t>("effects-volume",c.effects);m->setSettingValue<bool>("skip-preview",c.skipPreview);
    m->setSettingValue<int64_t>("preset",3);
    auto saved=m->saveData();if(saved.isErr())log::warn("Showcase: could not persist settings");
    log::info("Showcase: applied {}x{} at {} FPS",c.width,c.height,c.fps);return true;
@@ -263,7 +283,7 @@ class StudioPopup : public geode::Popup {
  void clicked(CCObject* sender){
   int tag=static_cast<CCNode*>(sender)->getTag();
   if(tag>=0&&tag<=2){
-   auto c=preset(tag);c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;
+   auto c=preset(tag);c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;c.bitrate=advanced.bitrate;c.motionSamples=advanced.motionSamples;c.shutter=advanced.shutter;c.music=advanced.music;c.effects=advanced.effects;c.skipPreview=advanced.skipPreview;
    try{c.tail=std::stoi(inputs[4]->getString().c_str());}catch(...){}
    load(c);return;
   }
@@ -287,6 +307,8 @@ class StudioPopup : public geode::Popup {
   if(tag==16){slot=slot%3+1;refresh();return;}
   if(tag==17){try{auto* m=Mod::get();m->setSavedValue<std::string>("user-preset-"+std::to_string(slot),serializePreset(read()));auto saved=m->saveData();if(saved.isErr())throw std::runtime_error("Could not save preset to disk");FLAlertLayer::create("Preset","Saved to selected slot.","OK")->show();}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;}
   if(tag==18){try{auto value=Mod::get()->getSavedValue<std::string>("user-preset-"+std::to_string(slot),"");if(value.empty())throw std::runtime_error("This preset slot is empty.");load(deserializePreset(value));}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;}
+  if(tag==20){advanced.motionSamples=advanced.motionSamples==16?1:advanced.motionSamples*2;if(advanced.shutter==0)advanced.shutter=100;refresh();return;}
+  if(tag==21){Session::get().showHistory();return;}
   if(tag==19){geode::createQuickPopup("Manual merge","Merge the last completed pair, even if durations differ? The audio offset in Advanced is applied. Originals are retained.","Cancel","Merge",[](FLAlertLayer*,bool yes){if(!yes)return;auto error=Session::get().mergeLast(true);FLAlertLayer::create("Showcase Studio",error.empty()?"Merged successfully.":error.c_str(),"OK")->show();});return;}
  }
  bool init(){
@@ -306,7 +328,7 @@ class StudioPopup : public geode::Popup {
   button("Toggle HUD",4,66,135,.36f);button("Audio graphics",5,185,135,.36f);button("Auto merge",6,303,135,.36f);
   modeLabel=button("Compatibility",13,70,111,.34f);ssaaLabel=button("SSAA 1x",14,190,111,.34f);nvencLabel=button("NVENC P6",15,306,111,.34f);
   button("Apply",7,55,84);button("Arm video",8,143,84);button("Arm audio",9,235,84);button("Cancel",10,323,84);
-  button("Keybinds",11,105,56);button("Advanced",12,265,56);
+  button("Keybinds",11,48,56,.36f);button("Advanced",12,137,56,.36f);motionLabel=button("MB off",20,228,56,.36f);button("History",21,321,56,.36f);
   slotLabel=button("Slot 1",16,50,27,.36f);button("Save preset",17,140,27,.36f);button("Load preset",18,233,27,.36f);button("Merge last",19,325,27,.36f);
   try{load(settings());}catch(...){load(preset(2));}
   return true;
