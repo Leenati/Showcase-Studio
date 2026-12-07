@@ -245,5 +245,16 @@
       "allow-in-text-inputs": false,
       "requires-restart": false
     }
+  },
+  "tags": [
+    "utility",
+    "offline"
+  ],
+  "links": {
+    "source": "https://github.com/Leenati/Showcase-Studio"
+  },
+  "issues": {
+    "info": "Report a problem and include capture-report.txt and relevant FFmpeg logs (remove private paths).",
+    "url": "https://github.com/Leenati/Showcase-Studio/issues"
   }
 }
