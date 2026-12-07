@@ -89,8 +89,10 @@ inline Args videoArgs(Config c, std::wstring out){
 }
 inline Args mergeArgs(std::wstring v,std::wstring a,std::wstring o,bool lossless,double offset=0){
  Args r={L"-hide_banner",L"-loglevel",L"warning",L"-nostdin",L"-n",L"-i",std::move(v)};
- if(offset!=0)r.insert(r.end(),{L"-itsoffset",std::to_wstring(offset)});
- r.insert(r.end(),{L"-i",std::move(a),L"-map",L"0:v:0",L"-map",L"1:a:0",L"-c:v",L"copy",L"-af",L"apad",L"-shortest",L"-c:a",lossless?L"flac":L"aac"});
+ std::wstring filter=L"apad";
+ if(offset>0)filter=L"adelay="+std::to_wstring(std::llround(offset*1000.))+L":all=1,apad";
+ else if(offset<0)filter=L"atrim=start="+std::to_wstring(-offset)+L",asetpts=PTS-STARTPTS,apad";
+ r.insert(r.end(),{L"-i",std::move(a),L"-map",L"0:v:0",L"-map",L"1:a:0",L"-c:v",L"copy",L"-af",filter,L"-shortest",L"-c:a",lossless?L"flac":L"aac"});
  if(!lossless)r.insert(r.end(),{L"-b:a",L"320k",L"-movflags",L"+faststart"});
  r.push_back(std::move(o));return r;
 }
