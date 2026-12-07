@@ -71,7 +71,7 @@ public:
 };
 inline Args videoArgs(Config c, std::wstring out){
  c.validate();
- Args a={L"-hide_banner",L"-loglevel",L"warning",L"-nostdin",L"-n",L"-f",L"rawvideo",L"-pixel_format",L"rgba",L"-video_size",std::to_wstring(c.width)+L"x"+std::to_wstring(c.height),L"-framerate",std::to_wstring(c.fps),L"-i",L"pipe:0",L"-an"};
+ Args a={L"-hide_banner",L"-loglevel",L"info",L"-nostats",L"-nostdin",L"-n",L"-f",L"rawvideo",L"-pixel_format",L"rgba",L"-video_size",std::to_wstring(c.width)+L"x"+std::to_wstring(c.height),L"-framerate",std::to_wstring(c.fps),L"-i",L"pipe:0",L"-an"};
  if(c.codec==Codec::FFV1) a.insert(a.end(),{L"-vf",L"vflip,format=bgr0",L"-c:v",L"ffv1",L"-level",L"3"});
  else {
   a.insert(a.end(),{L"-vf",c.codec==Codec::Hevc10?L"vflip,scale=out_color_matrix=bt709:out_range=tv,format=p010le":L"vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",L"-colorspace",L"bt709",L"-color_primaries",L"bt709",L"-color_trc",L"bt709",L"-color_range",L"tv"});
@@ -87,6 +87,19 @@ inline Args videoArgs(Config c, std::wstring out){
  if(c.codec==Codec::Hevc10)a.insert(a.end(),{L"-profile:v",L"main10"});
  a.push_back(std::move(out));return a;
 }
+// Exercise the real selected encoder, pixel format and output dimensions on one synthetic frame.
+inline Args encoderCheckArgs(Config c){
+ auto video=videoArgs(c,L"unused");
+ auto input=std::find(video.begin(),video.end(),L"pipe:0");
+ if(input==video.end())throw std::runtime_error("Missing video input");
+ Args args={L"-hide_banner",L"-loglevel",L"info",L"-nostats",L"-nostdin",L"-f",L"lavfi",L"-i",L"color=c=black:s="+std::to_wstring(c.width)+L"x"+std::to_wstring(c.height)+L":r="+std::to_wstring(c.fps)};
+ args.insert(args.end(),input+1,video.end()-1);
+ args.insert(args.end(),{L"-frames:v",L"1",L"-f",L"null",L"-"});
+ return args;
+}
+// A paused video session keeps its encoder and sample index, but captures no frames.
+inline bool captureTick(bool video,bool hasLayer,bool paused){return video&&hasLayer&&!paused;}
+inline bool ignoreFocusPause(bool video,bool enabled,bool unfocused){return video&&enabled&&unfocused;}
 inline Args mergeArgs(std::wstring v,std::wstring a,std::wstring o,bool lossless,double offset=0){
  Args r={L"-hide_banner",L"-loglevel",L"warning",L"-nostdin",L"-n",L"-i",std::move(v)};
  std::wstring filter=L"apad";
