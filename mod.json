@@ -5,7 +5,7 @@
   },
   "id": "showcase.studio",
   "name": "Showcase Studio",
-  "version": "v0.4.1",
+  "version": "v0.4.2",
   "developer": "Showcase Studio",
   "description": "Experimental internal showcase recorder for externally played macros. Video and audio passes.",
   "settings": {
@@ -215,6 +215,13 @@
       "type": "string",
       "default": "Slot 3",
       "requires-restart": false
+    },
+    "shader-safe": {
+      "name": "Shader-safe native capture",
+      "type": "bool",
+      "default": true,
+      "requires-restart": false,
+      "description": "Capture the original game-layer framebuffer before overlays. Output is scaled from the game resolution; SSAA and skip preview are inactive. Disable for experimental offscreen rendering."
     }
   }
 }
