@@ -7,13 +7,16 @@
 #include <vector>
 namespace ss {
 using Args=std::vector<std::wstring>;
-enum class Codec { Hevc, H264, X264, FFV1 };
+enum class Codec { Hevc, H264, X264, FFV1, Hevc10 };
 struct Config {
  int width=3840,height=2160,fps=120,quality=15,tail=5;
  Codec codec=Codec::Hevc;
- bool hideHud=false,hideAudio=true,autoMerge=true;
+ bool hideHud=false,hideAudio=true,autoMerge=true,pbo=false,progress=true;
+ int supersample=0,nvencPreset=6;
+ int renderWidth() const { return (width*(supersample+2)/2+1)&~1; }
+ int renderHeight() const { return (height*(supersample+2)/2+1)&~1; }
  void validate() const {
-  if(width<640||width>7680||height<360||height>4320||width%2||height%2||fps<30||fps>240||quality<0||quality>35||tail<0||tail>10||int(codec)<0||int(codec)>3) throw std::runtime_error("Invalid render settings (dimensions must be even)");
+  if(width<640||width>7680||height<360||height>4320||width%2||height%2||fps<30||fps>240||quality<0||quality>35||tail<0||tail>10||int(codec)<0||int(codec)>4||supersample<0||supersample>2||nvencPreset<1||nvencPreset>7) throw std::runtime_error("Invalid render settings (dimensions must be even)");
  }
  size_t bytes() const { return size_t(width)*height*4; }
 };
@@ -28,10 +31,11 @@ inline Args videoArgs(Config c, std::wstring out){
  Args a={L"-hide_banner",L"-loglevel",L"warning",L"-nostdin",L"-n",L"-f",L"rawvideo",L"-pixel_format",L"rgba",L"-video_size",std::to_wstring(c.width)+L"x"+std::to_wstring(c.height),L"-framerate",std::to_wstring(c.fps),L"-i",L"pipe:0",L"-an"};
  if(c.codec==Codec::FFV1) a.insert(a.end(),{L"-vf",L"vflip,format=bgr0",L"-c:v",L"ffv1",L"-level",L"3"});
  else {
-  a.insert(a.end(),{L"-vf",L"vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",L"-colorspace",L"bt709",L"-color_primaries",L"bt709",L"-color_trc",L"bt709",L"-color_range",L"tv"});
+  a.insert(a.end(),{L"-vf",c.codec==Codec::Hevc10?L"vflip,scale=out_color_matrix=bt709:out_range=tv,format=p010le":L"vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",L"-colorspace",L"bt709",L"-color_primaries",L"bt709",L"-color_trc",L"bt709",L"-color_range",L"tv"});
   if(c.codec==Codec::X264) a.insert(a.end(),{L"-c:v",L"libx264",L"-preset",L"fast",L"-crf",std::to_wstring(c.quality)});
-  else a.insert(a.end(),{L"-c:v",c.codec==Codec::Hevc?L"hevc_nvenc":L"h264_nvenc",L"-preset",L"p6",L"-tune",L"hq",L"-rc",L"vbr",L"-cq",std::to_wstring(c.quality),L"-b:v",L"0"});
+  else a.insert(a.end(),{L"-c:v",(c.codec==Codec::Hevc||c.codec==Codec::Hevc10)?L"hevc_nvenc":L"h264_nvenc",L"-preset",L"p"+std::to_wstring(c.nvencPreset),L"-tune",L"hq",L"-rc",L"vbr",L"-cq",std::to_wstring(c.quality),L"-b:v",L"0"});
  }
+ if(c.codec==Codec::Hevc10)a.insert(a.end(),{L"-profile:v",L"main10"});
  a.push_back(std::move(out));return a;
 }
 inline Args mergeArgs(std::wstring v,std::wstring a,std::wstring o,bool lossless,double offset=0){
