@@ -3,10 +3,10 @@
   "gd": {
     "win": "2.2081"
   },
-  "id": "showcase.studio",
+  "id": "leenati.showcase-studio",
   "name": "Showcase Studio",
   "version": "v0.5.0",
-  "developer": "Showcase Studio",
+  "developer": "Leenati",
   "description": "Offline showcase recorder with configurable video rendering, separate audio capture, and FFmpeg merging.",
   "settings": {
     "preset": {
