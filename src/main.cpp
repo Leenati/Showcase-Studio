@@ -68,6 +68,7 @@ class Target {
  }
 public:
  bool asynchronous()const{return async;}
+ size_t pendingFrames()const{return pending;}
  void close(){
   if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);}
   buffers={};head=pending=0;async=false;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
@@ -78,7 +79,7 @@ public:
   if(rw!=w||rh!=h)blit=gl::load<Blit>("glBlitFramebuffer");
   GLint draw=0,read=0,oldTex=0,oldR=0,oldPack=0;glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex);glGetIntegerv(gl::RENDERBUFFER_BINDING,&oldR);glGetIntegerv(gl::PACK_BUFFER_BINDING,&oldPack);
   // Clear stale errors before checking allocation; always restore bindings below.
-  while(glGetError()!=GL_NO_ERROR){}
+  for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}
   api->genF(1,&fbo);api->bindF(gl::FRAMEBUFFER,fbo);colorTexture(tex,rw,rh);
   api->genR(1,&depth);api->bindR(gl::RENDERBUFFER,depth);api->storageR(gl::RENDERBUFFER,gl::DEPTH24_STENCIL8,rw,rh);api->attachR(gl::FRAMEBUFFER,gl::DEPTH_STENCIL_ATTACHMENT,gl::RENDERBUFFER,depth);
   auto status=api->check(gl::FRAMEBUFFER);
@@ -90,7 +91,7 @@ public:
     genBuffers(GLsizei(buffers.size()),buffers.data());
     for(auto b:buffers){if(!b)throw std::runtime_error("PBO allocation failed");api->bindBuffer(gl::PACK_BUFFER,b);bufferData(gl::PACK_BUFFER,std::ptrdiff_t(bytes()),nullptr,0x88E1);}
     if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("PBO allocation failed");async=true;
-   }catch(const std::exception& e){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());buffers={};async=false;while(glGetError()!=GL_NO_ERROR){}log::warn("Showcase: PBO unavailable, using Compatibility: {}",e.what());}
+   }catch(const std::exception& e){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());buffers={};async=false;for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}log::warn("Showcase: PBO unavailable, using Compatibility: {}",e.what());}
   }
   api->bindBuffer(gl::PACK_BUFFER,oldPack);api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);api->bindR(gl::RENDERBUFFER,oldR);glBindTexture(GL_TEXTURE_2D,oldTex);
   if(status!=gl::COMPLETE||allocError!=GL_NO_ERROR){close();throw std::runtime_error("Offscreen framebuffer allocation failed; lower supersampling or resolution");}
@@ -141,10 +142,22 @@ public:
  double close(){enabled=false;if(dsp){if(master)master->removeDSP(dsp);dsp->release();dsp=nullptr;}master=nullptr;if(volumeSet&&engine){engine->setBackgroundMusicVolume(music);engine->setEffectsVolume(sfx);}volumeSet=false;engine=nullptr;if(!wavOpen)return 0;wavOpen=false;try{drain();}catch(...){wav.close();throw;}wav.close();return wav.seconds();}
 };
 enum class State{Idle,ArmVideo,ArmAudio,Video,Audio};
-struct Pass {fs::path dir,video,audio;std::string fingerprint;int id=0;double videoSec=0;bool complete=false,lossless=false;int tail=5;};
+struct Pass {fs::path dir,video,audio;std::string fingerprint;int id=0;double videoSec=0;bool complete=false,lossless=false,audioComplete=false;int tail=5;double audioSec=0;std::wstring name=L"level-untitled";};
 class Session {
- State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;Clock::time_point endTime;
- fs::path makeDir(){auto root=Mod::get()->getSaveDir()/"captures";fs::create_directories(root);auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();for(int i=0;i<1000;++i){auto dir=root/(std::to_string(stamp)+"-"+std::to_string(i));if(fs::create_directory(dir))return dir;}throw std::runtime_error("Cannot create capture directory");}
+ State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;Clock::time_point endTime,started,lastStatus;
+ CCLabelBMFont* status=nullptr;uint64_t lastFrames=0;
+ void clearStatus(){if(status){status->removeFromParent();status->release();status=nullptr;}}
+ void report(){
+  if(!c.progress||!active)return;auto now=Clock::now();if(now-lastStatus<std::chrono::milliseconds(500))return;
+  double elapsed=std::chrono::duration<double>(now-started).count();double rate=double(frames-lastFrames)/std::chrono::duration<double>(now-lastStatus).count();lastFrames=frames;lastStatus=now;
+  auto* director=CCDirector::sharedDirector();auto* scene=director->getRunningScene();if(!scene)return;
+  if(!status){status=CCLabelBMFont::create("","bigFont.fnt");status->retain();status->setScale(.36f);status->setAnchorPoint({0,1});auto size=director->getWinSize();status->setPosition({5,size.height-5});scene->addChild(status,10000);}
+  std::ostringstream line;line<<std::fixed<<std::setprecision(1);
+  line<<(video()?(target.asynchronous()?"PBO":"COMPAT"):"AUDIO")<<" | "<<std::clamp(active->getCurrentPercent(),0.f,100.f)<<"% | "<<elapsed<<"s";
+  if(video())line<<" | "<<rate<<" FPS | "<<frames<<" frames";status->setString(line.str().c_str());
+ }
+ std::wstring nameFor(PlayLayer* layer){try{if(layer&&layer->m_level)return safeLevelName(fs::u8path(layer->m_level->m_levelName.c_str()).wstring());}catch(...){}return L"level-untitled";}
+ fs::path makeDir(PlayLayer* layer){auto root=Mod::get()->getSaveDir()/"captures";auto custom=Mod::get()->getSettingValue<std::string>("output-dir");if(!custom.empty()){auto requested=fs::u8path(custom);root=requested.is_absolute()?requested:Mod::get()->getSaveDir()/requested;}fs::create_directories(root);auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();for(int i=0;i<1000;++i){auto dir=root/(nameFor(layer)+L"-"+std::to_wstring(stamp)+L"-"+std::to_wstring(i));if(fs::create_directory(dir))return dir;}throw std::runtime_error("Cannot create capture directory");}
  void fail(const std::exception& e){log::error("Showcase: {}",e.what());stop(false);}
  int levelId(PlayLayer* p){return p->m_level?p->m_level->m_levelID.value():0;}
  std::string fingerprint(PlayLayer* p){if(!p->m_level)return {};auto* l=p->m_level;return std::to_string(levelId(p))+":"+std::to_string(l->m_levelRev)+":"+std::to_string(std::hash<std::string_view>{}(std::string_view(l->m_levelString.c_str(),l->m_levelString.size())));}
@@ -158,22 +171,35 @@ public:
  void arm(bool a){if(recording())stop(false);state=a?State::ArmAudio:State::ArmVideo;log::info("Showcase: {} armed; restart level",a?"audio":"video");}
  void begin(PlayLayer* layer){
   if(recording()){stop(false);return;}if(!armed())return;
-  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=0;
+  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;started=lastStatus=Clock::now();
   try{c=settings();int id=levelId(layer);
-   if(!a){pass={};pass.dir=makeDir();pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");target.open(c);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);}
-   else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir();pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";if(fs::exists(pass.audio))throw std::runtime_error("Audio pass already exists; record a new video first");AudioTap::instance().open(pass.audio);}
+   if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");target.open(c);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);}
+   else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";if(fs::exists(pass.audio))throw std::runtime_error("Audio pass already exists; record a new video first");pass.audioComplete=false;AudioTap::instance().open(pass.audio);}
    log::info("Showcase: capture started, level {}",id);
   }catch(const std::exception& e){fail(e);}
  }
  void afterReset(PlayLayer* layer){if(audio()&&active==layer&&c.hideAudio){wasVisible=layer->isVisible();hidden=true;layer->setVisible(false);}}
  void complete(PlayLayer* layer){if(recording()&&active==layer&&!ending){ending=true;endFrame=frames+uint64_t(c.tail)*c.fps;endTime=Clock::now()+std::chrono::seconds(c.tail);}}
- void afterUpdate(){if(video())readyFrame=true;if(audio()){try{AudioTap::instance().drain();if(ending&&Clock::now()>=endTime)stop(true);}catch(const std::exception& e){fail(e);}}}
- void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false);return;}try{target.frame(active,c.hideHud,encoder);++frames;if(ending&&frames>=endFrame)stop(true);}catch(const std::exception& e){fail(e);}}
+ void afterUpdate(){if(video())readyFrame=true;if(audio()){try{AudioTap::instance().drain();if(ending&&Clock::now()>=endTime)stop(true);else report();}catch(const std::exception& e){fail(e);}}}
+ void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false);return;}try{target.frame(active,c.hideHud,encoder);++frames;if(ending&&frames>=endFrame)stop(true);else report();}catch(const std::exception& e){fail(e);}}
+ std::string mergeLast(bool manual){
+  if(recording())return "Finish the current capture first.";
+  try{
+   if(!pass.complete||!pass.audioComplete||!fs::is_regular_file(pass.video)||!fs::is_regular_file(pass.audio))return "No completed matching video and audio pair in this session.";
+   if(!manual&&!matching(pass.videoSec,pass.audioSec))return "Duration mismatch. Use Merge last to manually align the tracks.";
+   double offset=manual?double(Mod::get()->getSettingValue<int64_t>("audio-offset-ms"))/1000.:0.;
+   auto ext=pass.lossless?L".mkv":L".mp4";auto name=pass.name;
+   if(manual){auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();name+=L"-manual-"+std::to_wstring(stamp);}
+   auto out=pass.dir/(name+ext);Process mux;mux.start(exe(),mergeArgs(pass.video.wstring(),pass.audio.wstring(),out.wstring(),pass.lossless,offset),pass.dir/"merge.log",false);
+   if(!mux.finish())return "FFmpeg merge failed. Source files retained; inspect merge.log.";
+   log::info("Showcase: merged successfully");return {};
+  }catch(const std::exception& e){return e.what();}
+ }
  void stop(bool completed){
-  auto old=state;state=State::Idle;readyFrame=false;
+  auto old=state;state=State::Idle;readyFrame=false;clearStatus();
   if(hidden&&active)active->setVisible(wasVisible);hidden=false;active=nullptr;
-  if(old==State::Video){try{if(completed)target.flush(encoder);target.close();bool ok=encoder.finish();pass.complete=ok&&completed&&frames>0;pass.videoSec=double(frames)/c.fps;log::info("Showcase: {} frames, {} seconds, complete={}",frames,pass.videoSec,pass.complete);}catch(const std::exception& e){target.close();encoder.abort();pass.complete=false;log::error("Showcase: finalizing video: {}",e.what());}}
-  if(old==State::Audio){try{double sec=AudioTap::instance().close();log::info("Showcase: audio {} seconds, complete={}",sec,completed);if(completed&&pass.complete&&c.autoMerge){if(!matching(pass.videoSec,sec)){log::warn("Showcase: duration mismatch, auto merge refused; use manual alignment");return;}Process mux;auto out=pass.dir/(pass.lossless?"showcase.mkv":"showcase.mp4");mux.start(exe(),mergeArgs(pass.video.wstring(),pass.audio.wstring(),out.wstring(),pass.lossless),pass.dir/"merge.log",false);if(!mux.finish())log::error("Showcase: merge failed; source files preserved");else log::info("Showcase: merged successfully");}}catch(const std::exception& e){log::error("Showcase: audio/merge: {}",e.what());}}
+  if(old==State::Video){try{if(completed)target.flush(encoder);else frames-=std::min<uint64_t>(frames,target.pendingFrames());target.close();bool ok=encoder.finish();pass.complete=ok&&completed&&frames>0;pass.videoSec=double(frames)/c.fps;log::info("Showcase: {} frames, {} seconds, complete={}",frames,pass.videoSec,pass.complete);}catch(const std::exception& e){target.close();encoder.abort();pass.complete=false;log::error("Showcase: finalizing video: {}",e.what());}}
+  if(old==State::Audio){try{double sec=AudioTap::instance().close();pass.audioSec=sec;pass.audioComplete=completed&&sec>0;log::info("Showcase: audio {} seconds, complete={}",sec,completed);if(completed&&pass.complete&&c.autoMerge){auto error=mergeLast(false);if(!error.empty())log::warn("Showcase: {}",error);}}catch(const std::exception& e){pass.audioComplete=false;log::error("Showcase: audio/merge: {}",e.what());}}
  }
 };
 }
