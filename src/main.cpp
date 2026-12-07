@@ -369,6 +369,8 @@ class StudioPopup : public geode::Popup {
  Config draft;
  CCLabelBMFont* summary=nullptr;
  CCLabelBMFont* toolHint=nullptr;
+ CCLabelBMFont* renderHint=nullptr;
+ CCLabelBMFont* captureHint=nullptr;
  bool autoArm=false;
  void track(CCNode* n,int p){if(p!=Always)pages[p].push_back(n);}
  CCLayerColor* rect(float x,float y,float w,float h,ccColor4B color,int p=Always,int z=1){
@@ -389,7 +391,7 @@ class StudioPopup : public geode::Popup {
   controls[tag]={text,fill,item,w};
  }
  void value(int tag,const std::string& str,ccColor3B color={226,234,244},bool selected=false){
-  auto& v=controls[tag];v.text->setString(str.c_str());v.text->limitLabelWidth(v.width-9,.31f,.16f);v.text->setColor(color);v.fill->setColor(selected?ccColor3B{39,93,90}:ccColor3B{44,62,82});
+  auto& v=controls[tag];v.text->setString(str.c_str());v.text->limitLabelWidth(v.width-9,.31f,.16f);v.text->setColor(color);v.fill->setColor(selected?ccColor3B{36,87,94}:ccColor3B{37,51,70});
  }
  void toggle(int tag,bool on){value(tag,on?"ON":"OFF",on?ccColor3B{164,255,194}:ccColor3B{181,191,205},on);}
  void field(size_t i,const char* caption,float x,float y,float w,int p,bool left=false){
@@ -403,6 +405,7 @@ class StudioPopup : public geode::Popup {
  void setPage(int next){
   page=next;
   for(size_t i=0;i<pages.size();++i)for(auto* node:pages[i])node->setVisible(int(i)==page);
+  for(auto& control:controls)if(control.item)control.item->setEnabled(control.item->isVisible());
   for(size_t i=0;i<inputs.size();++i){if(inputPages[i]!=page)inputs[i]->defocus();inputs[i]->setEnabled(inputPages[i]==page);}
   for(int i=0;i<3;++i){auto& tab=controls[30+i];tab.fill->setColor(i==page?ccColor3B{44,100,124}:ccColor3B{35,48,66});tab.text->setColor(i==page?ccColor3B{190,247,255}:ccColor3B{181,194,210});}
  }
@@ -410,9 +413,9 @@ class StudioPopup : public geode::Popup {
   static constexpr const char* codecs[]={"HEVC NVENC","H.264 NVENC","Software H.264","FFV1 lossless","HEVC NVENC 10-bit"};
   value(3,codecs[int(draft.codec)]);
   toggle(4,!draft.hideHud);toggle(5,!draft.hideAudio);toggle(6,draft.autoMerge);
-  value(13,draft.pbo?"Performance":"Compatibility",{205,238,255},draft.pbo);
-  static constexpr const char* aa[]={"1x","1.5x","2x"};value(14,shaderSafe?"Native":aa[draft.supersample]);value(25,shaderSafe?"Shader safe":"Offscreen",{205,238,255},shaderSafe);value(15,"P"+std::to_string(draft.nvencPreset));
-  toggle(22,draft.progress);toggle(23,draft.skipPreview);toggle(24,autoArm);
+  value(13,draft.pbo?"PBO":"Sync",{205,238,255},draft.pbo);
+  static constexpr const char* aa[]={"1x","1.5x","2x"};value(14,shaderSafe?"N/A":aa[draft.supersample],shaderSafe?ccColor3B{130,145,163}:ccColor3B{226,234,244});value(25,shaderSafe?"Shader safe":"Offscreen",{205,238,255},true);bool nvenc=draft.codec==Codec::Hevc||draft.codec==Codec::H264||draft.codec==Codec::Hevc10;value(15,nvenc?"P"+std::to_string(draft.nvencPreset):"N/A",nvenc?ccColor3B{226,234,244}:ccColor3B{130,145,163});
+  toggle(22,draft.progress);if(shaderSafe)value(23,"N/A",{130,145,163});else toggle(23,draft.skipPreview);toggle(24,autoArm);
   value(20,draft.motionSamples==1?"OFF":std::to_string(draft.motionSamples)+"x",{205,238,255},draft.motionSamples>1);
   auto name=Mod::get()->getSettingValue<std::string>("preset-name-"+std::to_string(slot));if(name.empty())name="Slot "+std::to_string(slot);
   value(16,std::to_string(slot)+": "+name);
@@ -422,7 +425,9 @@ class StudioPopup : public geode::Popup {
  }
  void updateSummary(){
   auto str=std::string(inputs[0]->getString().c_str())+" x "+inputs[1]->getString().c_str()+"  /  "+inputs[2]->getString().c_str()+" FPS";
-  summary->setString(str.c_str());summary->limitLabelWidth(260,.26f,.16f);
+  summary->setString(str.c_str());summary->limitLabelWidth(300,.28f,.17f);
+  auto readout=shaderSafe?"Native source / scaled output":"Full-resolution offscreen output";renderHint->setString(readout);renderHint->limitLabelWidth(350,.22f,.16f);
+  bool motion=draft.motionSamples>1&&inputs[6]->getString()!="0";captureHint->setString(motion?"Motion blur uses sync readback":"PBO available when motion blur is off");captureHint->limitLabelWidth(170,.21f,.14f);
  }
  void load(Config c){
   draft=c;
@@ -452,8 +457,8 @@ class StudioPopup : public geode::Popup {
  void clicked(CCObject* sender){
   int tag=static_cast<CCNode*>(sender)->getTag();
   if(tag>=30&&tag<=32){setPage(tag-30);return;}
-  if(tag>=0&&tag<=2){
-   auto p=preset(tag);draft.width=p.width;draft.height=p.height;draft.fps=p.fps;draft.quality=p.quality;draft.codec=p.codec;
+  if((tag>=0&&tag<=2)||tag==27){
+   auto p=preset(tag==27?0:tag);if(tag==27){p.width=2560;p.height=1440;p.quality=17;}draft.width=p.width;draft.height=p.height;draft.fps=p.fps;draft.quality=p.quality;draft.codec=p.codec;
    inputs[0]->setString(std::to_string(p.width).c_str());inputs[1]->setString(std::to_string(p.height).c_str());inputs[2]->setString(std::to_string(p.fps).c_str());inputs[3]->setString(std::to_string(p.quality).c_str());refresh();return;
   }
   if(tag==3)draft.codec=Codec((int(draft.codec)+1)%5);
@@ -463,13 +468,13 @@ class StudioPopup : public geode::Popup {
   else if(tag==13)draft.pbo=!draft.pbo;
   else if(tag==14){if(shaderSafe){FLAlertLayer::create("Shader-safe capture","This mode records the native game framebuffer and scales to the output resolution. Switch to Offscreen to use SSAA.","OK")->show();return;}draft.supersample=(draft.supersample+1)%3;}
   else if(tag==25)shaderSafe=!shaderSafe;
-  else if(tag==15)draft.nvencPreset=draft.nvencPreset%7+1;
+  else if(tag==15){if(draft.codec==Codec::X264||draft.codec==Codec::FFV1)return;draft.nvencPreset=draft.nvencPreset%7+1;}
   else if(tag==16)slot=slot%3+1;
   else if(tag==20)draft.motionSamples=draft.motionSamples==16?1:draft.motionSamples*2;
   else if(tag==22)draft.progress=!draft.progress;
-  else if(tag==23)draft.skipPreview=!draft.skipPreview;
+  else if(tag==23){if(shaderSafe)return;draft.skipPreview=!draft.skipPreview;}
   else if(tag==24)autoArm=!autoArm;
-  else if(tag==7){if(apply())FLAlertLayer::create("Showcase Studio","Settings applied to the next capture.","OK")->show();return;}
+  else if(tag==7){if(apply())geode::Notification::create("Settings saved",geode::NotificationIcon::Success,2.f)->show();return;}
   else if(tag==8||tag==9){
    if(!PlayLayer::get()){FLAlertLayer::create("Showcase Studio","Open a level first.","OK")->show();return;}
    if(!apply())return;Session::get().arm(tag==9);onClose(nullptr);
@@ -489,22 +494,23 @@ class StudioPopup : public geode::Popup {
  }
  bool init(){
   if(!geode::Popup::init(400.f,300.f))return false;
-  m_bgSprite->setColor({79,100,127});
+  m_bgSprite->setColor({61,81,104});
   m_buttonMenu->setPosition({0,0});m_buttonMenu->setAnchorPoint({0,0});m_buttonMenu->ignoreAnchorPointForPosition(false);
   rect(7,7,386,286,{13,22,34,255});
-  setTitle("Showcase Studio","goldFont.fnt",.65f,19.f);
-  label("V0.5.0",365,281,.23f,Always,false,{149,174,197});
+  setTitle("Showcase Studio","bigFont.fnt",.60f,19.f);
+  label("v0.5.0",365,281,.23f,Always,false,{149,174,197});
   summary=label("",200,260,.26f,Always,false,{155,217,235});
   button("Video",30,74,237,118,22);button("Capture",31,200,237,118,22);button("Tools",32,326,237,118,22);
-  panel(15,159,370,61,Video);label("QUICK PRESETS",25,209,.25f,Video,true,{140,202,223});button("Shader safe",25,321,209,108,17,Video);
-  button("1080p60",0,79,180,105,24,Video);button("4K60",1,200,180,105,24,Video);button("4K120",2,321,180,105,24,Video);
+  panel(15,159,370,61,Video);label("QUICK PRESETS",25,209,.25f,Video,true,{140,202,223});label("Capture",253,209,.22f,Video);button("Shader safe",25,329,209,99,17,Video);
+  button("1080p60",0,65,183,82,22,Video);button("1440p60",27,155,183,82,22,Video);button("4K60",1,245,183,82,22,Video);button("4K120",2,335,183,82,22,Video);
+  renderHint=label("",200,166,.22f,Video,false,{154,180,199});
   panel(15,94,370,59,Video);label("OUTPUT",25,143,.25f,Video,true,{140,202,223});
   field(0,"Width",53,110,73,Video);field(1,"Height",126,110,73,Video);field(2,"FPS",199,110,64,Video);field(3,"CQ / CRF",270,110,65,Video);field(5,"Mbps",344,110,65,Video);
   panel(15,50,370,38,Video);
   label("Encoder",24,78,.23f,Video,true);button("HEVC NVENC",3,105,62,154,20,Video);
   label("SSAA",210,78,.23f,Video);button("1x",14,210,62,52,20,Video);
   label("NVENC",267,78,.23f,Video);button("P6",15,267,62,52,20,Video);
-  label("Renderer",339,78,.23f,Video);button("Compatibility",13,339,62,83,20,Video);
+  label("Readback",339,78,.23f,Video);button("Sync",13,339,62,83,20,Video);
   panel(15,50,180,170,Capture);panel(201,50,184,170,Capture);
   label("CAPTURE OPTIONS",25,209,.25f,Capture,true,{140,202,223});
   label("AUDIO / MOTION",211,209,.25f,Capture,true,{140,202,223});
@@ -514,7 +520,7 @@ class StudioPopup : public geode::Popup {
   rowField(4,"Tail (sec)",188,348,72);
   label("Motion blur",210,165,.27f,Capture,true);button("OFF",20,348,165,61,20,Capture);
   rowField(6,"Shutter %",142,348,72);rowField(7,"Music %",119,348,72);rowField(8,"Effects %",96,348,72);
-  label("PBO is disabled with motion blur",293,68,.22f,Capture,false,{159,181,201});
+  captureHint=label("",293,68,.22f,Capture,false,{159,181,201});
   panel(15,137,370,83,Tools);label("USER PRESETS",25,209,.25f,Tools,true,{140,202,223});
   button("Slot 1",16,98,184,145,24,Tools);button("Save preset",17,222,184,91,24,Tools);button("Load preset",18,330,184,91,24,Tools);
   toolHint=label("",200,151,.27f,Tools,false,{159,181,201});
@@ -525,10 +531,11 @@ class StudioPopup : public geode::Popup {
   button("Apply",7,51,26,70,27,Always,{47,66,85,255});
   button("Arm video",8,144,26,108,27,Always,{25,102,77,255},.38f);
   button("Arm audio",9,261,26,108,27,Always,{31,81,120,255},.38f);
-  button("Cancel",10,350,26,67,27,Always,{98,48,59,255});
+  button(Session::get().armed()?"Disarm":"Close",10,350,26,67,27,Always,{73,53,67,255});
   autoArm=Mod::get()->getSettingValue<bool>("auto-arm-audio");shaderSafe=Mod::get()->getSettingValue<bool>("shader-safe");
   try{load(settings());}catch(...){load(preset(2));}
   for(size_t i=0;i<3;++i)inputs[i]->setCallback([this](std::string const&){updateSummary();});
+  inputs[6]->setCallback([this](std::string const&){updateSummary();});
   setPage(Video);return true;
  }
  ~StudioPopup() override{if(current==this)current=nullptr;}
