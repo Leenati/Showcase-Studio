@@ -210,39 +210,46 @@ class StudioPopup : public geode::Popup {
  std::array<geode::TextInput*,5> inputs{};
  CCLabelBMFont* codecLabel=nullptr;
  CCLabelBMFont* optionsLabel=nullptr;
+ CCLabelBMFont* modeLabel=nullptr;CCLabelBMFont* ssaaLabel=nullptr;CCLabelBMFont* nvencLabel=nullptr;CCLabelBMFont* slotLabel=nullptr;
+ bool pbo=false,progress=true;int supersample=0,nvencPreset=6,slot=1;
  Codec codec=Codec::Hevc;
  bool hud=false,hideAudio=true,merge=true;
  void label(const char* title,float x,float y,float scale=.38f){
   auto* node=CCLabelBMFont::create(title,"bigFont.fnt");
   node->setScale(scale);node->setPosition({x,y});m_mainLayer->addChild(node,2);
  }
- void button(const char* title,int tag,float x,float y,float scale=.43f){
+ CCLabelBMFont* button(const char* title,int tag,float x,float y,float scale=.43f){
   auto* node=CCLabelBMFont::create(title,"goldFont.fnt");node->setScale(scale);
   auto* item=CCMenuItemSpriteExtra::create(node,this,menu_selector(StudioPopup::clicked));
-  item->setTag(tag);item->setPosition({x,y});m_buttonMenu->addChild(item);
+  item->setTag(tag);item->setPosition({x,y});m_buttonMenu->addChild(item);return node;
  }
  void refresh(){
-  static constexpr const char* names[]={"HEVC NVENC","H.264 NVENC","Software H.264","FFV1 lossless"};
+  static constexpr const char* names[]={"HEVC NVENC","H.264 NVENC","Software H.264","FFV1 lossless","HEVC NVENC 10-bit"};
   codecLabel->setString(names[int(codec)]);
   auto info=std::string("HUD: ")+(hud?"hidden":"visible")+"   Audio graphics: "+(hideAudio?"off":"on")+"   Merge: "+(merge?"on":"off");
   optionsLabel->setString(info.c_str());
+  modeLabel->setString(pbo?"Performance":"Compatibility");
+  static const char* aa[]={"SSAA 1x","SSAA 1.5x","SSAA 2x"};ssaaLabel->setString(aa[supersample]);
+  nvencLabel->setString(("NVENC P"+std::to_string(nvencPreset)).c_str());slotLabel->setString(("Slot "+std::to_string(slot)).c_str());
  }
  void load(Config c){
   int values[]={c.width,c.height,c.fps,c.quality,c.tail};
   for(size_t i=0;i<inputs.size();++i)inputs[i]->setString(std::to_string(values[i]).c_str());
-  codec=c.codec;hud=c.hideHud;hideAudio=c.hideAudio;merge=c.autoMerge;refresh();
+  codec=c.codec;hud=c.hideHud;hideAudio=c.hideAudio;merge=c.autoMerge;pbo=c.pbo;progress=c.progress;supersample=c.supersample;nvencPreset=c.nvencPreset;refresh();
  }
- bool apply(){
-  if(Session::get().recording())return false;
-  try{
+ Config read(){
    int v[5]{};
    for(size_t i=0;i<inputs.size();++i){
     std::string raw=inputs[i]->getString().c_str();size_t used=0;v[i]=std::stoi(raw,&used);if(used!=raw.size())throw std::runtime_error("Invalid number");
    }
-   Config c;c.width=v[0];c.height=v[1];c.fps=v[2];c.quality=v[3];c.tail=v[4];c.codec=codec;c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.validate();
-   auto* m=Mod::get();
+   Config c;c.width=v[0];c.height=v[1];c.fps=v[2];c.quality=v[3];c.tail=v[4];c.codec=codec;c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;c.validate();return c;
+ }
+ bool apply(){
+  if(Session::get().recording())return false;
+  try{auto c=read();auto* m=Mod::get();
    m->setSettingValue<int64_t>("width",c.width);m->setSettingValue<int64_t>("height",c.height);m->setSettingValue<int64_t>("fps",c.fps);m->setSettingValue<int64_t>("quality",c.quality);m->setSettingValue<int64_t>("tail",c.tail);m->setSettingValue<int64_t>("encoder",int(c.codec));
    m->setSettingValue<bool>("hide-hud",c.hideHud);m->setSettingValue<bool>("hide-audio-graphics",c.hideAudio);m->setSettingValue<bool>("auto-merge",c.autoMerge);
+   m->setSettingValue<bool>("pbo",c.pbo);m->setSettingValue<bool>("show-progress",c.progress);m->setSettingValue<int64_t>("supersample",c.supersample);m->setSettingValue<int64_t>("nvenc-preset",c.nvencPreset);
    m->setSettingValue<int64_t>("preset",3);
    auto saved=m->saveData();if(saved.isErr())log::warn("Showcase: could not persist settings");
    log::info("Showcase: applied {}x{} at {} FPS",c.width,c.height,c.fps);return true;
@@ -253,11 +260,11 @@ class StudioPopup : public geode::Popup {
  void clicked(CCObject* sender){
   int tag=static_cast<CCNode*>(sender)->getTag();
   if(tag>=0&&tag<=2){
-   auto c=preset(tag);c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;
+   auto c=preset(tag);c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.supersample=supersample;c.nvencPreset=nvencPreset;
    try{c.tail=std::stoi(inputs[4]->getString().c_str());}catch(...){}
    load(c);return;
   }
-  if(tag==3){codec=Codec((int(codec)+1)%4);refresh();return;}
+  if(tag==3){codec=Codec((int(codec)+1)%5);refresh();return;}
   if(tag==4){hud=!hud;refresh();return;}
   if(tag==5){hideAudio=!hideAudio;refresh();return;}
   if(tag==6){merge=!merge;refresh();return;}
@@ -270,25 +277,34 @@ class StudioPopup : public geode::Popup {
   }
   if(tag==10){Session::get().stop(false);onClose(nullptr);return;}
   if(tag==11){onClose(nullptr);geode::openKeybindsPopup(geode::KeybindCategory::Universal,Mod::get());return;}
-  if(tag==12){onClose(nullptr);geode::openSettingsPopup(Mod::get());return;}
+  if(tag==12){if(apply()){onClose(nullptr);geode::openSettingsPopup(Mod::get());}return;}
+  if(tag==13){pbo=!pbo;refresh();return;}
+  if(tag==14){supersample=(supersample+1)%3;refresh();return;}
+  if(tag==15){nvencPreset=nvencPreset%7+1;refresh();return;}
+  if(tag==16){slot=slot%3+1;refresh();return;}
+  if(tag==17){try{auto* m=Mod::get();m->setSavedValue<std::string>("user-preset-"+std::to_string(slot),serializePreset(read()));auto saved=m->saveData();if(saved.isErr())throw std::runtime_error("Could not save preset to disk");FLAlertLayer::create("Preset","Saved to selected slot.","OK")->show();}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;}
+  if(tag==18){try{auto value=Mod::get()->getSavedValue<std::string>("user-preset-"+std::to_string(slot),"");if(value.empty())throw std::runtime_error("This preset slot is empty.");load(deserializePreset(value));}catch(const std::exception& e){FLAlertLayer::create("Preset",e.what(),"OK")->show();}return;}
+  if(tag==19){geode::createQuickPopup("Manual merge","Merge the last completed pair, even if durations differ? The audio offset in Advanced is applied. Originals are retained.","Cancel","Merge",[](FLAlertLayer*,bool yes){if(!yes)return;auto error=Session::get().mergeLast(true);FLAlertLayer::create("Showcase Studio",error.empty()?"Merged successfully.":error.c_str(),"OK")->show();});return;}
  }
  bool init(){
-  if(!geode::Popup::init(370.f,270.f))return false;
+  if(!geode::Popup::init(370.f,310.f))return false;
   // The Popup menu is centered on its parent by the SDK; set its origin explicitly.
   m_buttonMenu->setPosition({0,0});m_buttonMenu->setAnchorPoint({0,0});m_buttonMenu->ignoreAnchorPointForPosition(false);
   setTitle("Showcase Studio");
-  button("1080p60",0,70,222);button("4K60",1,185,222);button("4K120",2,300,222);
+  button("1080p60",0,70,262);button("4K60",1,185,262);button("4K120",2,300,262);
   const char* names[]={"Width","Height","FPS","CQ / CRF","Tail (sec)"};
   for(size_t i=0;i<inputs.size();++i){
    float x=42.f+71.5f*float(i);
-   label(names[i],x,195,.31f);
-   auto* field=geode::TextInput::create(63.f,names[i]);field->setCommonFilter(geode::CommonFilter::Uint);field->setMaxCharCount(5);field->setScale(.86f);field->setPosition({x,173});m_mainLayer->addChild(field,3);inputs[i]=field;
+   label(names[i],x,235,.31f);
+   auto* field=geode::TextInput::create(63.f,names[i]);field->setCommonFilter(geode::CommonFilter::Uint);field->setMaxCharCount(5);field->setScale(.86f);field->setPosition({x,213});m_mainLayer->addChild(field,3);inputs[i]=field;
   }
-  label("Encoder:",60,143);codecLabel=CCLabelBMFont::create("","bigFont.fnt");codecLabel->setScale(.38f);codecLabel->setPosition({184,143});m_mainLayer->addChild(codecLabel,2);button("Change",3,307,143);
-  optionsLabel=CCLabelBMFont::create("","bigFont.fnt");optionsLabel->setScale(.30f);optionsLabel->setPosition({185,115});m_mainLayer->addChild(optionsLabel,2);
-  button("Toggle HUD",4,66,95,.36f);button("Audio graphics",5,185,95,.36f);button("Auto merge",6,303,95,.36f);
-  button("Apply",7,55,64);button("Arm video",8,143,64);button("Arm audio",9,235,64);button("Cancel",10,323,64);
-  button("Keybinds",11,105,30);button("All settings",12,265,30);
+  label("Encoder:",60,183);codecLabel=CCLabelBMFont::create("","bigFont.fnt");codecLabel->setScale(.38f);codecLabel->setPosition({184,183});m_mainLayer->addChild(codecLabel,2);button("Change",3,307,183);
+  optionsLabel=CCLabelBMFont::create("","bigFont.fnt");optionsLabel->setScale(.30f);optionsLabel->setPosition({185,155});m_mainLayer->addChild(optionsLabel,2);
+  button("Toggle HUD",4,66,135,.36f);button("Audio graphics",5,185,135,.36f);button("Auto merge",6,303,135,.36f);
+  modeLabel=button("Compatibility",13,70,111,.34f);ssaaLabel=button("SSAA 1x",14,190,111,.34f);nvencLabel=button("NVENC P6",15,306,111,.34f);
+  button("Apply",7,55,84);button("Arm video",8,143,84);button("Arm audio",9,235,84);button("Cancel",10,323,84);
+  button("Keybinds",11,105,56);button("Advanced",12,265,56);
+  slotLabel=button("Slot 1",16,50,27,.36f);button("Save preset",17,140,27,.36f);button("Load preset",18,233,27,.36f);button("Merge last",19,325,27,.36f);
   try{load(settings());}catch(...){load(preset(2));}
   return true;
  }
