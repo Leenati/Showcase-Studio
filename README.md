@@ -2,9 +2,19 @@
 
 [English](README.md) · [Русский](README.ru.md)
 
-**A high-quality offline showcase recorder for Geometry Dash.**
+**Showcase Studio is a mod for recording Geometry Dash showcases.**
 
-Showcase Studio is a Geode mod that renders gameplay to video at a fixed simulation step, captures the soundtrack and sound effects in a separate pass, and combines matching recordings with FFmpeg. Use your existing replay or macro playback tool (for example, Mega Hack). Showcase Studio is a recorder, not a replay bot.
+Record levels in high quality, even if your PC cannot run the game at your desired frame rate in real time. Choose your resolution, frame rate and video quality directly in the game.
+
+The mod works with existing macros and replays, such as those from Mega Hack. Video and audio are recorded separately and can be automatically combined into one file.
+
+### Features
+
+- Record in 1080p, 1440p, 4K and other resolutions.
+- Choose frame rates up to 240 FPS.
+- Motion blur, SSAA and lossless recording.
+- Pause and resume video capture, or switch windows with Alt+Tab.
+- In-game settings, quick presets and custom preset slots.
 
 [Releases](https://github.com/Leenati/Showcase-Studio/releases) · [Report an issue](https://github.com/Leenati/Showcase-Studio/issues)
 
@@ -13,7 +23,7 @@ Showcase Studio is a Geode mod that renders gameplay to video at a fixed simulat
 - Windows x64, Geometry Dash **2.2081**, Geode **5.10.1**.
 - FFmpeg with the encoder you intend to use. NVIDIA hardware and compatible drivers are required for NVENC; software H.264 and FFV1 are available without NVENC.
 - Enough disk space for the output, particularly for lossless video.
-- An external macro/replay tool for repeatable video and audio passes.
+- A macro or replay tool so you can play the same level twice in the same way.
 
 ## Installation
 
@@ -22,23 +32,23 @@ Showcase Studio is a Geode mod that renders gameplay to video at a fixed simulat
 3. Download a Windows FFmpeg build from the [official FFmpeg download page](https://ffmpeg.org/download.html#build-windows). Extract it and place `ffmpeg.exe` next to `GeometryDash.exe`, add its directory to PATH, or specify the full executable path in **Tools → Advanced / paths**.
 4. Open a level, then press **F8** or open **Showcase Studio** in the pause menu. Keybinds can be changed through Geode.
 
-## Quick start
+## How to record a showcase
 
-### Video pass
+### Record video
 
 1. Open the **Video** tab and choose a quick preset or set your own resolution, FPS, and encoder. For a first recording, use **1080p60**, H.264 NVENC if supported, **Offscreen**, SSAA 1x, and motion blur off.
 2. Select **Arm video**. Prepare your macro and restart the level from the beginning. Recording starts on the reset.
-3. Complete the level using the macro. The configured end tail is captured automatically. You can pause with Esc and resume video capture; F9 stops the session and retains the partial file.
+3. Complete the level using the macro. After completing the level, the mod records a few extra seconds according to the Tail setting. You can pause with Esc and resume video capture; F9 stops the session and retains the partial file.
 4. With **Continue video capture when unfocused** enabled, Alt+Tab does not automatically end the video pass. Minimized-window capture is not guaranteed.
 
-### Audio pass
+### Record audio
 
-1. Keep the same level, macro, and tail setting. Disable speedhack and use normal gameplay speed.
+1. Use the same level, macro and Tail setting. Turn off speedhack — audio needs to be recorded at normal gameplay speed.
 2. Choose **Arm audio** (or enable **Auto arm audio** before the video pass) and restart the same level from the beginning.
 3. Complete the level again without pausing. The mod records stereo FMOD mixer audio into a WAV file.
 4. With **Auto merge** enabled, matching completed passes are combined without re-encoding the video. Otherwise use **Tools → Merge last**; adjust **Manual merge audio offset** in advanced settings if necessary. A positive offset delays audio.
 
-Keep Geometry Dash open between passes. Recovery of a previous session after restarting the game is not supported. An interrupted or mismatched pass is not automatically merged.
+Keep the game open until you've recorded both video and audio. The mod cannot restore the previous session after a game restart. An interrupted or mismatched pass is not automatically merged.
 
 ## Interface
 
@@ -76,7 +86,7 @@ The three tabs separate output settings, capture behavior, and utilities.
 
 Lossy video uses MP4; FFV1 uses MKV. Audio is recorded separately as float stereo WAV; the merged file uses AAC for MP4 or FLAC for MKV.
 
-## Files and troubleshooting
+## Where to find recordings and how to fix issues
 
 Use **Tools → Open folder** to locate the output directory. Each capture has its own level-named subfolder. Original video and audio files are retained after merging.
 
