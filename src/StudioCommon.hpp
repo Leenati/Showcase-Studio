@@ -12,6 +12,11 @@
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/loader/SettingV3.hpp>
 #include <Geode/fmod/fmod.hpp>
+#include <Geode/binding/PlayLayer.hpp>
+#include <Geode/binding/GJGameLevel.hpp>
+#include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/binding/UILayer.hpp>
+#include <utility>
 #include <Windows.h>
 #include <psapi.h>
 #include <array>
