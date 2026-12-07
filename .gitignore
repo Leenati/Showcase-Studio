@@ -1,0 +1,10 @@
+build*/
+.geode/
+*.geode
+*.wav
+*.mp4
+*.mkv
+*.log
+.vs/
+TEST-RESULTS.md
+README.md

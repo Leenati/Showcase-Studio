@@ -1,0 +1,22 @@
+name: Build Showcase Studio (GD 2.2081)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: geode-sdk/build-geode-mod@main
+        id: geode
+        with:
+          target: Win64
+          sdk: v5.10.1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: showcase-studio-win64
+          path: ${{ steps.geode.outputs.build-output }}
+          if-no-files-found: error

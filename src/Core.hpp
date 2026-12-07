@@ -1,0 +1,52 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+namespace ss {
+using Args=std::vector<std::wstring>;
+enum class Codec { Hevc, H264, X264, FFV1 };
+struct Config {
+ int width=3840,height=2160,fps=120,quality=15,tail=5;
+ Codec codec=Codec::Hevc;
+ bool hideHud=false,hideAudio=true,autoMerge=true;
+ void validate() const {
+  if(width<640||width>7680||height<360||height>4320||width%2||height%2||fps<30||fps>240||quality<0||quality>35||tail<0||tail>10||int(codec)<0||int(codec)>3) throw std::runtime_error("Invalid render settings (dimensions must be even)");
+ }
+ size_t bytes() const { return size_t(width)*height*4; }
+};
+inline Config preset(int p) {
+ Config c;
+ if(p==0){c.width=1920;c.height=1080;c.fps=60;c.codec=Codec::H264;c.quality=21;}
+ if(p==1){c.fps=60;c.codec=Codec::H264;c.quality=17;}
+ return c;
+}
+inline Args videoArgs(Config c, std::wstring out){
+ c.validate();
+ Args a={L"-hide_banner",L"-loglevel",L"warning",L"-nostdin",L"-n",L"-f",L"rawvideo",L"-pixel_format",L"rgba",L"-video_size",std::to_wstring(c.width)+L"x"+std::to_wstring(c.height),L"-framerate",std::to_wstring(c.fps),L"-i",L"pipe:0",L"-an"};
+ if(c.codec==Codec::FFV1) a.insert(a.end(),{L"-vf",L"vflip,format=bgr0",L"-c:v",L"ffv1",L"-level",L"3"});
+ else {
+  a.insert(a.end(),{L"-vf",L"vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",L"-colorspace",L"bt709",L"-color_primaries",L"bt709",L"-color_trc",L"bt709",L"-color_range",L"tv"});
+  if(c.codec==Codec::X264) a.insert(a.end(),{L"-c:v",L"libx264",L"-preset",L"fast",L"-crf",std::to_wstring(c.quality)});
+  else a.insert(a.end(),{L"-c:v",c.codec==Codec::Hevc?L"hevc_nvenc":L"h264_nvenc",L"-preset",L"p6",L"-tune",L"hq",L"-rc",L"vbr",L"-cq",std::to_wstring(c.quality),L"-b:v",L"0"});
+ }
+ a.push_back(std::move(out));return a;
+}
+inline Args mergeArgs(std::wstring v,std::wstring a,std::wstring o,bool lossless,double offset=0){
+ Args r={L"-hide_banner",L"-loglevel",L"warning",L"-nostdin",L"-n",L"-i",std::move(v)};
+ if(offset!=0)r.insert(r.end(),{L"-itsoffset",std::to_wstring(offset)});
+ r.insert(r.end(),{L"-i",std::move(a),L"-map",L"0:v:0",L"-map",L"1:a:0",L"-c:v",L"copy",L"-af",L"apad",L"-shortest",L"-c:a",lossless?L"flac":L"aac"});
+ if(!lossless)r.insert(r.end(),{L"-b:a",L"320k",L"-movflags",L"+faststart"});
+ r.push_back(std::move(o));return r;
+}
+// Conservative check: reject instead of stretching a mismatched audio pass.
+inline bool matching(double video,double audio){return video>0&&audio>0&&std::abs(video-audio)<=0.25;}
+// MS CRT-compatible quoting; CreateProcess is called directly, never cmd.exe.
+inline std::wstring quote(const std::wstring& s){
+ std::wstring r=L"\"";size_t n=0;
+ for(wchar_t c:s){if(c==L'\\'){++n;continue;}if(c==L'\"'){r.append(n*2+1,L'\\');r+=c;}else{r.append(n,L'\\');r+=c;}n=0;}
+ r.append(n*2,L'\\');r+=L'\"';return r;
+}
+}
