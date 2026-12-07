@@ -39,7 +39,7 @@ static std::wstring resolveFFmpeg(const std::wstring& configured){
 struct Process::Impl {
  HANDLE proc=nullptr, input=nullptr;
  std::thread worker;std::mutex mutex;std::condition_variable cv;
- std::deque<std::vector<unsigned char>> q;bool closing=false;
+ std::deque<std::vector<unsigned char>> q;std::vector<std::vector<unsigned char>> freeFrames;bool closing=false;
  std::atomic<bool> bad=false;
 };
 Process::Process():p(std::make_unique<Impl>()){}
@@ -62,8 +62,12 @@ void Process::start(const std::wstring& exe,const Args& args,const std::filesyst
  if(pipe){auto* s=p.get();s->worker=std::thread([s]{
   for(;;){std::vector<unsigned char> frame;{std::unique_lock lock(s->mutex);s->cv.wait(lock,[&]{return s->closing||!s->q.empty();});if(s->q.empty())break;frame=std::move(s->q.front());s->q.pop_front();s->cv.notify_all();}
    size_t pos=0;while(pos<frame.size()){DWORD done=0;DWORD amount=DWORD(std::min<size_t>(1<<20,frame.size()-pos));if(!WriteFile(s->input,frame.data()+pos,amount,&done,nullptr)||!done){s->bad=true;CloseHandle(s->input);s->input=nullptr;s->cv.notify_all();return;}pos+=done;}
+   {std::lock_guard lock(s->mutex);if(s->freeFrames.size()<3)s->freeFrames.push_back(std::move(frame));}
   }CloseHandle(s->input);s->input=nullptr;
  });}
+}
+std::vector<unsigned char> Process::acquire(size_t bytes){
+ std::vector<unsigned char> frame;{std::lock_guard lock(p->mutex);if(!p->freeFrames.empty()){frame=std::move(p->freeFrames.back());p->freeFrames.pop_back();}}frame.resize(bytes);return frame;
 }
 void Process::push(std::vector<unsigned char>&& frame){
  std::unique_lock lock(p->mutex);
