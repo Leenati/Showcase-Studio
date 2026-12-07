@@ -48,8 +48,8 @@ struct Process::Impl {
 Process::Process():p(std::make_unique<Impl>()){}
 Process::~Process(){abort();}
 void Process::start(const std::wstring& exe,const Args& args,const std::filesystem::path& log,bool pipe){
- const auto executable=resolveFFmpeg(exe);
  abort();p=std::make_unique<Impl>();
+ const auto executable=resolveFFmpeg(exe);
  SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE rd=nullptr,wr=nullptr;
  if(pipe && !CreatePipe(&rd,&wr,&sa,0))throw std::runtime_error("CreatePipe failed");
  if(wr && !SetHandleInformation(wr,HANDLE_FLAG_INHERIT,0)){CloseHandle(rd);CloseHandle(wr);throw std::runtime_error("Pipe flags failed");}
