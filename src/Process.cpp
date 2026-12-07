@@ -50,6 +50,7 @@ Process::~Process(){abort();}
 void Process::start(const std::wstring& exe,const Args& args,const std::filesystem::path& log,bool pipe){
  abort();p=std::make_unique<Impl>();
  const auto executable=resolveFFmpeg(exe);
+ if(pipe)p->freeFrames.reserve(3);
  SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE rd=nullptr,wr=nullptr;
  if(pipe && !CreatePipe(&rd,&wr,&sa,0))throw std::runtime_error("CreatePipe failed");
  if(wr && !SetHandleInformation(wr,HANDLE_FLAG_INHERIT,0)){CloseHandle(rd);CloseHandle(wr);throw std::runtime_error("Pipe flags failed");}
@@ -62,13 +63,13 @@ void Process::start(const std::wstring& exe,const Args& args,const std::filesyst
  if(rd)CloseHandle(rd);CloseHandle(lf);CloseHandle(nul);
  if(!ok){if(wr)CloseHandle(wr);throw std::runtime_error("Cannot launch FFmpeg; verify the executable and its dependencies");}
  CloseHandle(pi.hThread);p->proc=pi.hProcess;p->input=wr;
- if(pipe){auto* s=p.get();s->worker=std::thread([s]{
+ if(pipe){auto* s=p.get();try{s->worker=std::thread([s]{
   for(;;){std::vector<unsigned char> frame;{std::unique_lock lock(s->mutex);s->cv.wait(lock,[&]{return s->closing||!s->q.empty();});if(s->q.empty())break;frame=std::move(s->q.front());s->q.pop_front();s->cv.notify_all();}
    size_t pos=0;while(pos<frame.size()){DWORD done=0;DWORD amount=DWORD(std::min<size_t>(1<<20,frame.size()-pos));if(!WriteFile(s->input,frame.data()+pos,amount,&done,nullptr)||!done){s->writeError=GetLastError();s->bad=true;CloseHandle(s->input);s->input=nullptr;s->cv.notify_all();return;}pos+=done;s->written.fetch_add(done,std::memory_order_relaxed);}
    s->frames.fetch_add(1,std::memory_order_relaxed);
    {std::lock_guard lock(s->mutex);if(s->freeFrames.size()<3)s->freeFrames.push_back(std::move(frame));}
   }CloseHandle(s->input);s->input=nullptr;
- });}
+ });}catch(...){abort();throw;}}
 }
 std::vector<unsigned char> Process::acquire(size_t bytes){
  std::vector<unsigned char> frame;{std::lock_guard lock(p->mutex);if(!p->freeFrames.empty()){frame=std::move(p->freeFrames.back());p->freeFrames.pop_back();}}frame.resize(bytes);return frame;
@@ -109,5 +110,6 @@ void Process::abort() noexcept{
 }
 std::string Process::diagnostic() const{if(!p->result.empty())return p->result;DWORD code=0;if(p->proc)GetExitCodeProcess(p->proc,&code);return "process exit code "+std::to_string(code)+", pipe error "+std::to_string(p->writeError.load())+", frames written "+std::to_string(p->frames.load());}
 uint64_t Process::framesWritten() const{return p->frames.load();}
+bool Process::resourcesReleased()const{std::lock_guard lock(p->mutex);return !p->proc&&!p->input&&!p->worker.joinable()&&p->q.empty()&&p->freeFrames.empty();}
 bool Process::failed()const{return p->bad;}
 }
