@@ -27,6 +27,8 @@ The mod works with existing macros and replays, such as those from Mega Hack. Vi
 
 ## Installation
 
+> If you used a test build with the ID `showcase.studio`, remove the old mod before installing `leenati.showcase-studio`. Settings and history do not migrate automatically. Old recordings remain in the previous mod data folder; back them up before clearing old data.
+
 1. Download the `.geode` file from the [latest stable release](https://github.com/Leenati/Showcase-Studio/releases).
 2. Install it through Geode, or place it in the game's `geode/mods` directory and restart the game.
 3. Download a Windows FFmpeg build from the [official FFmpeg download page](https://ffmpeg.org/download.html#build-windows). Extract it and place `ffmpeg.exe` next to `GeometryDash.exe`, add its directory to PATH, or specify the full executable path in **Tools → Advanced / paths**.
