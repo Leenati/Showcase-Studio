@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <sstream>
 #include <vector>
 namespace ss {
 using Args=std::vector<std::wstring>;
@@ -25,6 +26,27 @@ inline Config preset(int p) {
  if(p==0){c.width=1920;c.height=1080;c.fps=60;c.codec=Codec::H264;c.quality=21;}
  if(p==1){c.fps=60;c.codec=Codec::H264;c.quality=17;}
  return c;
+}
+// Portable format for a user preset. Paths and keybindings remain global settings.
+inline std::string serializePreset(const Config& c){
+ c.validate();std::ostringstream out;
+ out<<1<<' '<<c.width<<' '<<c.height<<' '<<c.fps<<' '<<c.quality<<' '<<c.tail<<' '<<int(c.codec)<<' '<<int(c.hideHud)<<' '<<int(c.hideAudio)<<' '<<int(c.autoMerge)<<' '<<int(c.pbo)<<' '<<int(c.progress)<<' '<<c.supersample<<' '<<c.nvencPreset;
+ return out.str();
+}
+inline Config deserializePreset(const std::string& value){
+ std::istringstream in(value);Config c;int version=0,codec=0,hud=0,audio=0,merge=0,pbo=0,progress=0;
+ if(!(in>>version>>c.width>>c.height>>c.fps>>c.quality>>c.tail>>codec>>hud>>audio>>merge>>pbo>>progress>>c.supersample>>c.nvencPreset)||version!=1)throw std::runtime_error("Invalid preset");
+ std::string extra;if(in>>extra)throw std::runtime_error("Invalid preset");
+ for(int flag:{hud,audio,merge,pbo,progress})if(flag<0||flag>1)throw std::runtime_error("Invalid preset flag");
+ c.codec=Codec(codec);c.hideHud=hud;c.hideAudio=audio;c.autoMerge=merge;c.pbo=pbo;c.progress=progress;c.validate();return c;
+}
+inline std::wstring safeLevelName(std::wstring name){
+ for(auto& c:name)if(c<32||std::wstring(L"<>:\"/\\|?*").find(c)!=std::wstring::npos)c=L'_';
+ if(name.size()>64){name.resize(64);if(name.back()>=0xD800&&name.back()<=0xDBFF)name.pop_back();}
+ while(!name.empty()&&(name.back()==L'.'||name.back()==L' '))name.pop_back();
+ if(name.empty())name=L"untitled";
+ // Prefix prevents reserved device filenames on Windows.
+ return L"level-"+name;
 }
 inline Args videoArgs(Config c, std::wstring out){
  c.validate();
