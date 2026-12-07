@@ -5,6 +5,7 @@
 #include <Geode/loader/SettingV3.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/CCRenderTexture.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/CCDirector.hpp>
@@ -35,6 +36,7 @@ static Config settings(){
  c.tail=int(m->getSettingValue<int64_t>("tail"));c.hideHud=m->getSettingValue<bool>("hide-hud");c.hideAudio=m->getSettingValue<bool>("hide-audio-graphics");c.autoMerge=m->getSettingValue<bool>("auto-merge");c.pbo=m->getSettingValue<bool>("pbo");c.progress=m->getSettingValue<bool>("show-progress");c.supersample=int(m->getSettingValue<int64_t>("supersample"));c.nvencPreset=int(m->getSettingValue<int64_t>("nvenc-preset"));c.bitrate=int(m->getSettingValue<int64_t>("bitrate-mbps"));c.motionSamples=1<<std::clamp(int(m->getSettingValue<int64_t>("motion-samples")),0,4);c.shutter=int(m->getSettingValue<int64_t>("motion-shutter"));c.music=int(m->getSettingValue<int64_t>("music-volume"));c.effects=int(m->getSettingValue<int64_t>("effects-volume"));c.skipPreview=m->getSettingValue<bool>("skip-preview");c.validate();return c;
 }
 static bool offscreenVisit=false;
+static GLuint outerCaptureFbo=0;static int outerCaptureW=0,outerCaptureH=0;
 static std::wstring exe(){return fs::u8path(Mod::get()->getSettingValue<std::string>("ffmpeg")).wstring();}
 // Dynamically load modern GL entry points from the active game context, independently of GLEW linkage.
 namespace gl {
@@ -46,13 +48,13 @@ struct API {Gen genF,genR;Del delF,delR;Bind bindF,bindR,bindBuffer;TexAttach at
 };
 }
 class Target {
- std::unique_ptr<gl::API> api;GLuint fbo=0,tex=0,depth=0,resolveFbo=0,resolveTex=0;int w=0,h=0,rw=0,rh=0;
+ std::unique_ptr<gl::API> api;GLuint fbo=0,tex=0,depth=0,resolveFbo=0,resolveTex=0,nativeFbo=0,nativeTex=0;int nativeW=0,nativeH=0;int w=0,h=0,rw=0,rh=0;
  using BufferData=void(APIENTRY*)(GLenum,std::ptrdiff_t,const void*,GLenum);
  using MapBufferRange=void*(APIENTRY*)(GLenum,std::ptrdiff_t,std::ptrdiff_t,GLbitfield);
  using UnmapBuffer=GLboolean(APIENTRY*)(GLenum);
  using Blit=void(APIENTRY*)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
  gl::Gen genBuffers=nullptr;gl::Del delBuffers=nullptr;BufferData bufferData=nullptr;MapBufferRange mapBuffer=nullptr;UnmapBuffer unmapBuffer=nullptr;Blit blit=nullptr;
- std::array<GLuint,3> buffers{};size_t head=0,pending=0;bool async=false;
+ std::array<GLuint,3> buffers{};size_t head=0,pending=0;bool async=false,native=false;
  TemporalAccumulator temporal;std::vector<unsigned char> temporalFrame;int samples=1;
  size_t bytes()const{return size_t(w)*h*4;}
  void colorTexture(GLuint& t,int width,int height){
@@ -73,13 +75,13 @@ public:
  bool asynchronous()const{return async;}
  size_t pendingFrames()const{return pending;}
  void close(){
-  if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);}
-  buffers={};head=pending=0;async=false;temporal=TemporalAccumulator{};std::vector<unsigned char>().swap(temporalFrame);samples=1;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
+  if(api){if(delBuffers&&buffers[0])delBuffers(GLsizei(buffers.size()),buffers.data());if(depth)api->delR(1,&depth);if(fbo)api->delF(1,&fbo);if(resolveFbo)api->delF(1,&resolveFbo);if(nativeFbo)api->delF(1,&nativeFbo);if(tex)glDeleteTextures(1,&tex);if(resolveTex)glDeleteTextures(1,&resolveTex);if(nativeTex)glDeleteTextures(1,&nativeTex);}
+  buffers={};head=pending=0;async=false;native=false;nativeFbo=nativeTex=0;nativeW=nativeH=0;temporal=TemporalAccumulator{};std::vector<unsigned char>().swap(temporalFrame);samples=1;depth=fbo=tex=resolveFbo=resolveTex=0;api.reset();
  }
- void open(Config c){
-  close();samples=c.samples();api=std::make_unique<gl::API>();w=c.width;h=c.height;rw=c.renderWidth();rh=c.renderHeight();GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);GLint maxR=0;glGetIntegerv(0x84E8,&maxR);
+ void open(Config c,bool nativeCapture){
+  close();native=nativeCapture;samples=c.samples();api=std::make_unique<gl::API>();w=c.width;h=c.height;rw=native?w:c.renderWidth();rh=native?h:c.renderHeight();GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);GLint maxR=0;glGetIntegerv(0x84E8,&maxR);
   if(rw>max||rh>max||rw>maxR||rh>maxR)throw std::runtime_error("Supersampling exceeds GPU texture or renderbuffer limit");
-  if(rw!=w||rh!=h)blit=gl::load<Blit>("glBlitFramebuffer");
+  if(native||rw!=w||rh!=h)blit=gl::load<Blit>("glBlitFramebuffer");
   GLint draw=0,read=0,oldTex=0,oldR=0,oldPack=0;glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex);glGetIntegerv(gl::RENDERBUFFER_BINDING,&oldR);glGetIntegerv(gl::PACK_BUFFER_BINDING,&oldPack);
   // Clear stale errors before checking allocation; always restore bindings below.
   for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}
@@ -105,13 +107,53 @@ public:
   GLint draw=0,read=0,vp[4]{},pack=0,packBuffer=0,rowLength=0,skipRows=0,skipPixels=0;GLfloat clear[4]{};GLboolean color[4]{},depthMask{};auto scissor=glIsEnabled(GL_SCISSOR_TEST);glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_VIEWPORT,vp);glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetIntegerv(gl::PACK_BUFFER_BINDING,&packBuffer);glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);glGetBooleanv(GL_COLOR_WRITEMASK,color);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
   api->bindF(gl::FRAMEBUFFER,fbo);glViewport(0,0,rw,rh);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
   auto* hud=layer->m_uiLayer;bool wasVisible=hud&&hud->isVisible();if(hideHud&&hud)hud->setVisible(false);
-  {struct Guard{Guard(){offscreenVisit=true;}~Guard(){offscreenVisit=false;}} guard;layer->visit();}if(hideHud&&hud)hud->setVisible(wasVisible);
+  {struct Guard{Guard(GLuint f,int w,int h){offscreenVisit=true;outerCaptureFbo=f;outerCaptureW=w;outerCaptureH=h;}~Guard(){offscreenVisit=false;outerCaptureFbo=0;}} guard(fbo,rw,rh);layer->visit();}if(hideHud&&hud)hud->setVisible(wasVisible);
   api->bindF(gl::READ_FRAMEBUFFER,fbo);
   if(resolveFbo){glDisable(GL_SCISSOR_TEST);api->bindF(gl::DRAW_FRAMEBUFFER,resolveFbo);blit(0,0,rw,rh,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_LINEAR);api->bindF(gl::READ_FRAMEBUFFER,resolveFbo);}
   api->bindBuffer(gl::PACK_BUFFER,async?buffers[(head+pending)%buffers.size()]:0);glPixelStorei(GL_PACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ROW_LENGTH,0);glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
   glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,async?nullptr:pixels.data());auto err=glGetError();
   api->bindBuffer(gl::PACK_BUFFER,packBuffer);glPixelStorei(GL_PACK_ALIGNMENT,pack);glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);glViewport(vp[0],vp[1],vp[2],vp[3]);if(scissor)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);glColorMask(color[0],color[1],color[2],color[3]);glDepthMask(depthMask);glClearColor(clear[0],clear[1],clear[2],clear[3]);
   if(err!=GL_NO_ERROR)throw std::runtime_error("OpenGL error during capture: "+std::to_string(err));
+  if(async)++pending;else if(samples>1){temporal.add(pixels);if(lastSample){temporal.finish(pixels);encoder.push(std::move(pixels));}else temporalFrame.swap(pixels);}else encoder.push(std::move(pixels));
+ }
+ // Read the original game-layer draw before sibling overlays are rendered.
+ // Preserve the game's own shader textures and viewport; scale the completed native frame.
+ void nativeFrame(GLint source,const GLint* viewport,GLint sourceSamples,Process& encoder,bool lastSample){
+  if(viewport[2]<=0||viewport[3]<=0)throw std::runtime_error("Native capture has no valid viewport");
+  if(async&&pending==buffers.size())collect(encoder);
+  std::vector<unsigned char> pixels;if(!async){if(samples>1){pixels.swap(temporalFrame);if(pixels.empty())pixels=encoder.acquire(bytes());else pixels.resize(bytes());}else pixels=encoder.acquire(bytes());}
+  GLint draw=0,read=0,oldTex=0,pack=0,packBuffer=0,rowLength=0,skipRows=0,skipPixels=0;
+  auto scissor=glIsEnabled(GL_SCISSOR_TEST);
+  glGetIntegerv(gl::FRAMEBUFFER_BINDING,&draw);glGetIntegerv(gl::READ_BINDING,&read);glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex);
+  glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetIntegerv(gl::PACK_BUFFER_BINDING,&packBuffer);glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);
+  for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;++i){}
+  glDisable(GL_SCISSOR_TEST);
+  GLenum error=GL_NO_ERROR;
+  GLint x=viewport[0],y=viewport[1],sw=viewport[2],sh=viewport[3];GLuint input=GLuint(source);
+  // Multisampled color must first be resolved at its original size.
+  if(sourceSamples>0){
+   if(nativeW!=sw||nativeH!=sh||!nativeFbo){
+    if(nativeFbo)api->delF(1,&nativeFbo);if(nativeTex)glDeleteTextures(1,&nativeTex);
+    nativeFbo=nativeTex=0;nativeW=sw;nativeH=sh;
+    api->genF(1,&nativeFbo);api->bindF(gl::FRAMEBUFFER,nativeFbo);colorTexture(nativeTex,sw,sh);
+    if(api->check(gl::FRAMEBUFFER)!=gl::COMPLETE)error=0x0506;
+   }
+   if(error==GL_NO_ERROR){
+    api->bindF(gl::READ_FRAMEBUFFER,input);api->bindF(gl::DRAW_FRAMEBUFFER,nativeFbo);
+    blit(x,y,x+sw,y+sh,0,0,sw,sh,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    input=nativeFbo;x=y=0;
+   }
+  }
+  if(error==GL_NO_ERROR){
+   api->bindF(gl::READ_FRAMEBUFFER,input);api->bindF(gl::DRAW_FRAMEBUFFER,fbo);
+   blit(x,y,x+sw,y+sh,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_LINEAR);
+   api->bindF(gl::READ_FRAMEBUFFER,fbo);api->bindBuffer(gl::PACK_BUFFER,async?buffers[(head+pending)%buffers.size()]:0);
+   glPixelStorei(GL_PACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ROW_LENGTH,0);glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+   glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,async?nullptr:pixels.data());error=glGetError();
+  }
+  api->bindBuffer(gl::PACK_BUFFER,packBuffer);glPixelStorei(GL_PACK_ALIGNMENT,pack);glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);
+  api->bindF(gl::DRAW_FRAMEBUFFER,draw);api->bindF(gl::READ_FRAMEBUFFER,read);glBindTexture(GL_TEXTURE_2D,oldTex);if(scissor)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+  if(error!=GL_NO_ERROR)throw std::runtime_error("Native framebuffer capture failed: "+std::to_string(error));
   if(async)++pending;else if(samples>1){temporal.add(pixels);if(lastSample){temporal.finish(pixels);encoder.push(std::move(pixels));}else temporalFrame.swap(pixels);}else encoder.push(std::move(pixels));
  }
  void flush(Process& encoder){while(pending)collect(encoder);}
@@ -147,7 +189,7 @@ public:
 enum class State{Idle,ArmVideo,ArmAudio,Video,Audio};
 struct Pass {fs::path dir,video,audio;std::string fingerprint;int id=0;double videoSec=0;bool complete=false,lossless=false,audioComplete=false;int tail=5;double audioSec=0;std::wstring name=L"level-untitled";};
 class Session {
- State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;int sampleIndex=0;Clock::time_point endTime,started,lastStatus;
+ State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;int sampleIndex=0;bool shaderSafe=false,nativeSeen=false;std::string nativeError;Clock::time_point endTime,started,lastStatus;
  CCLabelBMFont* status=nullptr;uint64_t lastFrames=0;
  void clearStatus(){if(status){status->removeFromParent();status->release();status=nullptr;}}
  void report(){
@@ -156,7 +198,7 @@ class Session {
   auto* director=CCDirector::sharedDirector();auto* scene=director->getRunningScene();if(!scene)return;
   if(!status){status=CCLabelBMFont::create("","bigFont.fnt");status->retain();status->setScale(.36f);status->setAnchorPoint({0,1});auto size=director->getWinSize();status->setPosition({5,size.height-5});scene->addChild(status,10000);}
   std::ostringstream line;line<<std::fixed<<std::setprecision(1);
-  line<<(video()?(target.asynchronous()?"PBO":"COMPAT"):"AUDIO")<<" | "<<std::clamp(active->getCurrentPercent(),0.f,100.f)<<"% | "<<elapsed<<"s";
+  line<<(video()?(shaderSafe?"NATIVE":target.asynchronous()?"PBO":"COMPAT"):"AUDIO")<<" | "<<std::clamp(active->getCurrentPercent(),0.f,100.f)<<"% | "<<elapsed<<"s";
   if(video())line<<" | "<<rate<<" FPS | "<<frames<<" frames"<<(c.samples()>1?" | MB":"");status->setString(line.str().c_str());
  }
  std::wstring nameFor(PlayLayer* layer){try{if(layer&&layer->m_level)return safeLevelName(fs::u8path(layer->m_level->m_levelName.c_str()).wstring());}catch(...){}return L"level-untitled";}
@@ -171,13 +213,18 @@ public:
  bool armed()const{return state==State::ArmVideo||state==State::ArmAudio;}
  bool recording()const{return video()||audio();}
  float dt(float orig)const{return video()?1.f/float(c.fps*c.samples()):orig;}
- bool skipPreview(GJBaseGameLayer* layer)const{return video()&&c.skipPreview&&active==layer&&!offscreenVisit;}
+ bool skipPreview(GJBaseGameLayer* layer)const{return video()&&!shaderSafe&&c.skipPreview&&active==layer&&!offscreenVisit;}
+ bool nativeVisit(GJBaseGameLayer* layer)const{return video()&&shaderSafe&&readyFrame&&!nativeSeen&&active==layer&&!offscreenVisit;}
+ bool hideNativeHud()const{return c.hideHud;}
+ void captureNative(GLint source,const GLint* viewport,GLint sourceSamples){
+  nativeSeen=true;try{int next=sampleIndex+1;bool last=next==c.samples();if(next>c.samples()-c.exposureSamples())target.nativeFrame(source,viewport,sourceSamples,encoder,last);}catch(const std::exception& e){nativeError=e.what();}
+ }
  void arm(bool a){if(recording())stop(false);state=a?State::ArmAudio:State::ArmVideo;log::info("Showcase: {} armed; restart level",a?"audio":"video");}
  void begin(PlayLayer* layer){
   if(recording()){stop(false);return;}if(!armed())return;
-  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;started=lastStatus=Clock::now();
-  try{c=settings();int id=levelId(layer);
-   if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");target.open(c);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);}
+  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;nativeSeen=false;nativeError.clear();started=lastStatus=Clock::now();
+  try{c=settings();shaderSafe=Mod::get()->getSettingValue<bool>("shader-safe");int id=levelId(layer);
+   if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");target.open(c,shaderSafe);log::info("Showcase: {} capture path, {}x{} output",shaderSafe?"native shader-safe":"offscreen",c.width,c.height);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);}
    else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";for(int i=1;fs::exists(pass.audio);++i){if(i>999)throw std::runtime_error("Too many audio retries");pass.audio=pass.dir/("audio-"+std::to_string(i)+".wav");}pass.audioComplete=false;AudioTap::instance().open(pass.audio,c.music,c.effects);}
    log::info("Showcase: capture started, level {}",id);
   }catch(const std::exception& e){fail(e);}
@@ -185,7 +232,7 @@ public:
  void afterReset(PlayLayer* layer){if(audio()&&active==layer&&c.hideAudio){wasVisible=layer->isVisible();hidden=true;layer->setVisible(false);}}
  void complete(PlayLayer* layer){if(recording()&&active==layer&&!ending){ending=true;endFrame=frames+uint64_t(c.tail)*c.fps;endTime=Clock::now()+std::chrono::seconds(c.tail);}}
  void afterUpdate(){if(video())readyFrame=true;if(audio()){try{AudioTap::instance().drain();if(ending&&Clock::now()>=endTime)stop(true);else report();}catch(const std::exception& e){fail(e);}}}
- void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false);return;}try{++sampleIndex;bool last=sampleIndex==c.samples();if(sampleIndex>c.samples()-c.exposureSamples())target.frame(active,c.hideHud,encoder,last);if(last){sampleIndex=0;++frames;if(ending&&frames>=endFrame){stop(true);return;}}report();}catch(const std::exception& e){fail(e);}}
+ void afterDraw(){if(!video()||!readyFrame)return;readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false);return;}try{if(shaderSafe){if(!nativeError.empty())throw std::runtime_error(nativeError);if(!nativeSeen){stop(false);log::error("Showcase: native game-layer visit not observed");return;}nativeSeen=false;}++sampleIndex;bool last=sampleIndex==c.samples();if(!shaderSafe&&sampleIndex>c.samples()-c.exposureSamples())target.frame(active,c.hideHud,encoder,last);if(last){sampleIndex=0;++frames;if(ending&&frames>=endFrame){stop(true);return;}}report();}catch(const std::exception& e){fail(e);}}
  std::string mergeLast(bool manual){
   if(recording())return "Finish the current capture first.";
   try{
@@ -233,6 +280,7 @@ class StudioPopup : public geode::Popup {
  struct Control {CCLabelBMFont* text=nullptr;CCLayerColor* fill=nullptr;CCMenuItemSpriteExtra* item=nullptr;float width=0;};
  std::array<std::vector<CCNode*>,3> pages;
  std::array<Control,40> controls{};
+ bool shaderSafe=true;
  std::array<geode::TextInput*,9> inputs{};
  std::array<int,9> inputPages{Video,Video,Video,Video,Capture,Video,Capture,Capture,Capture};
  int page=Video,slot=1;
@@ -281,7 +329,7 @@ class StudioPopup : public geode::Popup {
   value(3,codecs[int(draft.codec)]);
   toggle(4,!draft.hideHud);toggle(5,!draft.hideAudio);toggle(6,draft.autoMerge);
   value(13,draft.pbo?"Performance":"Compatibility",{205,238,255},draft.pbo);
-  static constexpr const char* aa[]={"1x","1.5x","2x"};value(14,aa[draft.supersample]);value(15,"P"+std::to_string(draft.nvencPreset));
+  static constexpr const char* aa[]={"1x","1.5x","2x"};value(14,shaderSafe?"Native":aa[draft.supersample]);value(25,shaderSafe?"Shader safe":"Offscreen",{205,238,255},shaderSafe);value(15,"P"+std::to_string(draft.nvencPreset));
   toggle(22,draft.progress);toggle(23,draft.skipPreview);toggle(24,autoArm);
   value(20,draft.motionSamples==1?"OFF":std::to_string(draft.motionSamples)+"x",{205,238,255},draft.motionSamples>1);
   auto name=Mod::get()->getSettingValue<std::string>("preset-name-"+std::to_string(slot));if(name.empty())name="Slot "+std::to_string(slot);
@@ -313,7 +361,7 @@ class StudioPopup : public geode::Popup {
    m->setSettingValue<int64_t>("width",c.width);m->setSettingValue<int64_t>("height",c.height);m->setSettingValue<int64_t>("fps",c.fps);m->setSettingValue<int64_t>("quality",c.quality);m->setSettingValue<int64_t>("tail",c.tail);m->setSettingValue<int64_t>("encoder",int(c.codec));
    m->setSettingValue<bool>("hide-hud",c.hideHud);m->setSettingValue<bool>("hide-audio-graphics",c.hideAudio);m->setSettingValue<bool>("auto-merge",c.autoMerge);
    m->setSettingValue<bool>("pbo",c.pbo);m->setSettingValue<bool>("show-progress",c.progress);m->setSettingValue<int64_t>("supersample",c.supersample);m->setSettingValue<int64_t>("nvenc-preset",c.nvencPreset);
-   m->setSettingValue<int64_t>("bitrate-mbps",c.bitrate);m->setSettingValue<int64_t>("motion-samples",c.motionSamples==16?4:c.motionSamples==8?3:c.motionSamples==4?2:c.motionSamples==2?1:0);m->setSettingValue<int64_t>("motion-shutter",c.shutter);m->setSettingValue<int64_t>("music-volume",c.music);m->setSettingValue<int64_t>("effects-volume",c.effects);m->setSettingValue<bool>("skip-preview",c.skipPreview);m->setSettingValue<bool>("auto-arm-audio",autoArm);
+   m->setSettingValue<int64_t>("bitrate-mbps",c.bitrate);m->setSettingValue<int64_t>("motion-samples",c.motionSamples==16?4:c.motionSamples==8?3:c.motionSamples==4?2:c.motionSamples==2?1:0);m->setSettingValue<int64_t>("motion-shutter",c.shutter);m->setSettingValue<int64_t>("music-volume",c.music);m->setSettingValue<int64_t>("effects-volume",c.effects);m->setSettingValue<bool>("skip-preview",c.skipPreview);m->setSettingValue<bool>("auto-arm-audio",autoArm);m->setSettingValue<bool>("shader-safe",shaderSafe);
    m->setSettingValue<int64_t>("preset",3);
    auto saved=m->saveData();if(saved.isErr())log::warn("Showcase: could not persist settings");
    draft=c;refresh();log::info("Showcase: applied {}x{} at {} FPS",c.width,c.height,c.fps);return true;
@@ -331,7 +379,8 @@ class StudioPopup : public geode::Popup {
   else if(tag==5)draft.hideAudio=!draft.hideAudio;
   else if(tag==6)draft.autoMerge=!draft.autoMerge;
   else if(tag==13)draft.pbo=!draft.pbo;
-  else if(tag==14)draft.supersample=(draft.supersample+1)%3;
+  else if(tag==14){if(shaderSafe){FLAlertLayer::create("Shader-safe capture","This mode records the native game framebuffer and scales to the output resolution. Switch to Offscreen to use SSAA.","OK")->show();return;}draft.supersample=(draft.supersample+1)%3;}
+  else if(tag==25)shaderSafe=!shaderSafe;
   else if(tag==15)draft.nvencPreset=draft.nvencPreset%7+1;
   else if(tag==16)slot=slot%3+1;
   else if(tag==20)draft.motionSamples=draft.motionSamples==16?1:draft.motionSamples*2;
@@ -361,10 +410,10 @@ class StudioPopup : public geode::Popup {
   m_buttonMenu->setPosition({0,0});m_buttonMenu->setAnchorPoint({0,0});m_buttonMenu->ignoreAnchorPointForPosition(false);
   rect(7,7,386,286,{13,22,34,255});
   setTitle("Showcase Studio","goldFont.fnt",.65f,19.f);
-  label("V0.4.1",365,281,.23f,Always,false,{149,174,197});
+  label("V0.4.2",365,281,.23f,Always,false,{149,174,197});
   summary=label("",200,260,.26f,Always,false,{155,217,235});
   button("Video",30,74,237,118,22);button("Capture",31,200,237,118,22);button("Tools",32,326,237,118,22);
-  panel(15,159,370,61,Video);label("QUICK PRESETS",25,209,.25f,Video,true,{140,202,223});
+  panel(15,159,370,61,Video);label("QUICK PRESETS",25,209,.25f,Video,true,{140,202,223});button("Shader safe",25,321,209,108,17,Video);
   button("1080p60",0,79,180,105,24,Video);button("4K60",1,200,180,105,24,Video);button("4K120",2,321,180,105,24,Video);
   panel(15,94,370,59,Video);label("OUTPUT",25,143,.25f,Video,true,{140,202,223});
   field(0,"Width",53,110,73,Video);field(1,"Height",126,110,73,Video);field(2,"FPS",199,110,64,Video);field(3,"CQ / CRF",270,110,65,Video);field(5,"Mbps",344,110,65,Video);
@@ -394,7 +443,7 @@ class StudioPopup : public geode::Popup {
   button("Arm video",8,144,26,108,27,Always,{25,102,77,255},.38f);
   button("Arm audio",9,261,26,108,27,Always,{31,81,120,255},.38f);
   button("Cancel",10,350,26,67,27,Always,{98,48,59,255});
-  autoArm=Mod::get()->getSettingValue<bool>("auto-arm-audio");
+  autoArm=Mod::get()->getSettingValue<bool>("auto-arm-audio");shaderSafe=Mod::get()->getSettingValue<bool>("shader-safe");
   try{load(settings());}catch(...){load(preset(2));}
   for(size_t i=0;i<3;++i)inputs[i]->setCallback([this](std::string const&){updateSummary();});
   setPage(Video);return true;
@@ -426,7 +475,16 @@ class $modify(SSScheduler,CCScheduler){
  void update(float dt){auto& s=ss::Session::get();CCScheduler::update(s.dt(dt));s.afterUpdate();}
 };
 class $modify(SSBase,GJBaseGameLayer){
- void visit(){if(!ss::Session::get().skipPreview(this))GJBaseGameLayer::visit();}
+ void visit(){auto& session=ss::Session::get();if(session.skipPreview(this))return;
+  if(!session.nativeVisit(this)){GJBaseGameLayer::visit();return;}
+  GLint source=0,viewport[4]{},samples=0;glGetIntegerv(ss::gl::FRAMEBUFFER_BINDING,&source);glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(0x80A9,&samples);
+  auto* hud=this->m_uiLayer;bool visible=hud&&hud->isVisible();bool hide=session.hideNativeHud();if(hide&&hud)hud->setVisible(false);
+  GJBaseGameLayer::visit();if(hide&&hud)hud->setVisible(visible);
+  if(session.nativeVisit(this))session.captureNative(source,viewport,samples);
+ }
+};
+class $modify(SSRenderTexture,CCRenderTexture){
+ void end(){CCRenderTexture::end();if(ss::offscreenVisit&&ss::outerCaptureFbo){GLint current=0;glGetIntegerv(ss::gl::FRAMEBUFFER_BINDING,&current);if(GLuint(current)==ss::outerCaptureFbo)glViewport(0,0,ss::outerCaptureW,ss::outerCaptureH);}}
 };
 class $modify(SSDirector,CCDirector){
  void drawScene(){CCDirector::drawScene();ss::Session::get().afterDraw();}
