@@ -2,6 +2,7 @@
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/Notification.hpp>
 #include <Geode/utils/file.hpp>
+#include <Geode/utils/cocos.hpp>
 #include <fstream>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/ui/GeodeUI.hpp>
@@ -192,7 +193,7 @@ public:
 enum class State{Idle,ArmVideo,ArmAudio,Video,Audio};
 struct Pass {fs::path dir,video,audio;std::string fingerprint;int id=0;double videoSec=0;bool complete=false,lossless=false,audioComplete=false;int tail=5;double audioSec=0;std::wstring name=L"level-untitled";};
 class Session {
- State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;int sampleIndex=0;bool shaderSafe=false,nativeSeen=false,continueUnfocused=true,encoderStarted=false;std::string nativeError;Clock::time_point endTime,started,lastStatus,lastDiskCheck;
+ State state=State::Idle;Config c;Target target;Process encoder;Pass pass;PlayLayer* active=nullptr;geode::WeakRef<PlayLayer> activeRef;unsigned transitionDepth=0;bool layerWaiting=false;Clock::time_point detachedSince{};bool wasVisible=true,hidden=false,ending=false,readyFrame=false;uint64_t frames=0,endFrame=0;int sampleIndex=0;bool shaderSafe=false,nativeSeen=false,continueUnfocused=true,encoderStarted=false;std::string nativeError;Clock::time_point endTime,started,lastStatus,lastDiskCheck;
  CCLabelBMFont* status=nullptr;uint64_t lastFrames=0;
  void clearStatus(){if(status){status->removeFromParent();status->release();status=nullptr;}}
  void checkDisk(){
@@ -200,7 +201,7 @@ class Session {
   std::error_code ec;auto space=fs::space(pass.dir,ec);if(!ec&&space.available<256ull*1024*1024)throw std::runtime_error("Output disk has less than 256 MiB free; recording stopped to preserve the file");
  }
  void report(){
-  checkDisk();if(!c.progress||!active)return;auto now=Clock::now();if(now-lastStatus<std::chrono::milliseconds(500))return;
+  checkDisk();if(!c.progress||!active||layerWaiting)return;auto now=Clock::now();if(now-lastStatus<std::chrono::milliseconds(500))return;
   double elapsed=std::chrono::duration<double>(now-started).count();double rate=double(frames-lastFrames)/std::chrono::duration<double>(now-lastStatus).count();lastFrames=frames;lastStatus=now;
   auto* director=CCDirector::sharedDirector();auto* scene=director->getRunningScene();if(!scene)return;
   if(!status){status=CCLabelBMFont::create("","bigFont.fnt");status->retain();status->setScale(.36f);status->setAnchorPoint({0,1});auto size=director->getWinSize();status->setPosition({5,size.height-5});scene->addChild(status,10000);}
@@ -231,7 +232,28 @@ public:
  bool audio()const{return state==State::Audio;}
  bool armed()const{return state==State::ArmVideo||state==State::ArmAudio;}
  bool recording()const{return video()||audio();}
- bool tickingVideo()const{return captureTick(video(),active!=nullptr,active&&active->m_isPaused);}
+ bool owns(PlayLayer* layer)const{return recording()&&active==layer;}
+ bool tickingVideo()const{auto layer=activeRef.lock();return !transitionDepth&&!layerWaiting&&captureTick(video(),layer.data()!=nullptr,layer.data()&&layer->m_isPaused);}
+ void startTransition(PlayLayer* layer){if(owns(layer)){++transitionDepth;readyFrame=false;}}
+ void endTransition(PlayLayer* layer){if(owns(layer)&&transitionDepth){--transitionDepth;checkLifecycle();}}
+ void layerExit(PlayLayer* layer){if(!owns(layer))return;layerWaiting=true;readyFrame=false;detachedSince={};clearStatus();log::info("Showcase: active layer exited scene; waiting for return or confirmed departure");}
+ void checkLifecycle(){
+  if(!recording())return;
+  auto layer=activeRef.lock();
+  auto now=Clock::now();
+  bool alive=layer.data()!=nullptr;
+  bool current=alive&&PlayLayer::get()==layer.data();
+  bool running=alive&&layer->isRunning();
+  bool paused=alive&&layer->m_isPaused;
+  if(paused||transitionDepth||current&&running)detachedSince={};
+  else if(detachedSince==Clock::time_point{})detachedSince=now;
+  auto presence=layerPresence(alive,current,running,paused,transitionDepth!=0,detachedSince!=Clock::time_point{}&&now-detachedSince>=std::chrono::seconds(2));
+  if(presence==LayerPresence::Gone){stop(false,"Level exited (confirmed)");return;}
+  bool wasWaiting=layerWaiting;layerWaiting=presence==LayerPresence::Waiting;
+  if(layerWaiting){readyFrame=false;if(!wasWaiting)clearStatus();}
+  else if(wasWaiting){lastStatus=now;lastFrames=frames;log::info("Showcase: active layer returned; capture resumed");}
+ }
+ void quitLayer(PlayLayer* layer){if(owns(layer)||(armed()&&PlayLayer::get()==layer))stop(false,"Level quit");}
  bool suppressFocusPause(bool unfocused)const{return ignoreFocusPause(video(),continueUnfocused,unfocused);}
  float dt(float orig)const{return tickingVideo()?1.f/float(c.fps*c.samples()):orig;}
  void openOutputFolder(){try{auto dir=outputRoot();fs::create_directories(dir);if(!geode::utils::file::openFolder(dir))throw std::runtime_error("Could not open output folder");}catch(const std::exception& e){FLAlertLayer::create("Showcase Studio",e.what(),"OK")->show();}}
@@ -244,8 +266,8 @@ public:
  }
  void arm(bool a){if(recording())stop(false);state=a?State::ArmAudio:State::ArmVideo;log::info("Showcase: {} armed; restart level",a?"audio":"video");}
  void begin(PlayLayer* layer){
-  if(recording()){stop(false,"Level reset during capture");return;}if(!armed())return;
-  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;nativeSeen=false;nativeError.clear();encoderStarted=false;if(!a)pass={};started=lastStatus=Clock::now();lastDiskCheck=started-std::chrono::seconds(3);
+  if(recording()){if(owns(layer))stop(false,"Level reset during capture");return;}if(!armed())return;
+  auto a=state==State::ArmAudio;state=a?State::Audio:State::Video;active=layer;activeRef=layer;transitionDepth=0;layerWaiting=false;detachedSince={};ending=readyFrame=false;frames=lastFrames=0;sampleIndex=0;nativeSeen=false;nativeError.clear();encoderStarted=false;if(!a)pass={};started=lastStatus=Clock::now();lastDiskCheck=started-std::chrono::seconds(3);
   try{c=settings();shaderSafe=Mod::get()->getSettingValue<bool>("shader-safe");continueUnfocused=Mod::get()->getSettingValue<bool>("continue-unfocused");int id=levelId(layer);
    if(!a){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;pass.lossless=c.codec==Codec::FFV1;pass.video=pass.dir/(pass.lossless?"video.mkv":"video.mp4");checkDisk();if(Mod::get()->getSettingValue<bool>("encoder-preflight")){Process probe;probe.start(exe(),encoderCheckArgs(c),pass.dir/"encoder-check.log",false);if(!probe.finish(15000))throw std::runtime_error("Encoder preflight failed: "+probe.diagnostic()+"; see encoder-check.log");}target.open(c,shaderSafe);log::info("Showcase: {} capture path, {}x{} output",shaderSafe?"native shader-safe":"offscreen",c.width,c.height);encoder.start(exe(),videoArgs(c,pass.video.wstring()),pass.dir/"video.log",true);encoderStarted=true;}
    else{if(!pass.complete||pass.fingerprint!=fingerprint(layer)||pass.id!=id||pass.tail!=c.tail){pass={};pass.dir=makeDir(layer);pass.name=nameFor(layer);pass.id=id;pass.fingerprint=fingerprint(layer);pass.tail=c.tail;}pass.audio=pass.dir/"audio.wav";for(int i=1;fs::exists(pass.audio);++i){if(i>999)throw std::runtime_error("Too many audio retries");pass.audio=pass.dir/("audio-"+std::to_string(i)+".wav");}pass.audioComplete=false;AudioTap::instance().open(pass.audio,c.music,c.effects);}
@@ -254,8 +276,8 @@ public:
  }
  void afterReset(PlayLayer* layer){if(audio()&&active==layer&&c.hideAudio){wasVisible=layer->isVisible();hidden=true;layer->setVisible(false);}}
  void complete(PlayLayer* layer){if(recording()&&active==layer&&!ending){ending=true;endFrame=frames+uint64_t(c.tail)*c.fps;endTime=Clock::now()+std::chrono::seconds(c.tail);}}
- void afterUpdate(bool videoTick){if(video())readyFrame=videoTick&&tickingVideo();if(audio()){try{AudioTap::instance().drain();if(ending&&Clock::now()>=endTime)stop(true);else report();}catch(const std::exception& e){fail(e);}}}
- void afterDraw(){if(!video()||!readyFrame)return;if(!tickingVideo()){readyFrame=false;return;}readyFrame=false;if(!active||PlayLayer::get()!=active){stop(false,"PlayLayer changed during recording");return;}try{if(shaderSafe){if(!nativeError.empty())throw std::runtime_error(nativeError);if(!nativeSeen)throw std::runtime_error("Native game-layer visit not observed");nativeSeen=false;}++sampleIndex;bool last=sampleIndex==c.samples();if(!shaderSafe&&sampleIndex>c.samples()-c.exposureSamples())target.frame(active,c.hideHud,encoder,last);if(last){sampleIndex=0;++frames;if(ending&&frames>=endFrame){stop(true);return;}}report();}catch(const std::exception& e){fail(e);}}
+ void afterUpdate(bool videoTick){if(video())readyFrame=videoTick&&tickingVideo();if(audio()&&!layerWaiting&&!transitionDepth){try{AudioTap::instance().drain();if(ending&&Clock::now()>=endTime)stop(true);else report();}catch(const std::exception& e){fail(e);}}}
+ void afterDraw(){checkLifecycle();if(!video()||!readyFrame)return;if(!tickingVideo()){readyFrame=false;return;}readyFrame=false;if(!active||PlayLayer::get()!=active)return;try{if(shaderSafe){if(!nativeError.empty())throw std::runtime_error(nativeError);if(!nativeSeen)throw std::runtime_error("Native game-layer visit not observed");nativeSeen=false;}++sampleIndex;bool last=sampleIndex==c.samples();if(!shaderSafe&&sampleIndex>c.samples()-c.exposureSamples())target.frame(active,c.hideHud,encoder,last);if(last){sampleIndex=0;++frames;if(ending&&frames>=endFrame){stop(true);return;}}report();}catch(const std::exception& e){fail(e);}}
  std::string mergeLast(bool manual){
   if(recording())return "Finish the current capture first.";
   try{
@@ -288,8 +310,8 @@ public:
   log::info("Showcase: benchmark {}",item);
  }
  void stop(bool completed,std::string reason="",bool notify=false){
-  auto old=state;state=State::Idle;readyFrame=false;clearStatus();
-  if(hidden&&active)active->setVisible(wasVisible);hidden=false;active=nullptr;
+  auto old=state;auto layer=activeRef.lock();state=State::Idle;readyFrame=false;transitionDepth=0;layerWaiting=false;detachedSince={};clearStatus();
+  if(hidden&&layer.data())layer->setVisible(wasVisible);hidden=false;active=nullptr;activeRef.swap(nullptr);
   if(old==State::Video){
    if(reason.empty())reason=completed?"Level completed":"Capture cancelled";
    bool ok=false;auto captured=frames;
@@ -509,16 +531,19 @@ $on_mod(Loaded) {
 class $modify(SSPlay,PlayLayer){
  void resetLevel(){auto& s=ss::Session::get();s.begin(this);PlayLayer::resetLevel();s.afterReset(this);}
  void levelComplete(){PlayLayer::levelComplete();ss::Session::get().complete(this);}
- void onQuit(){ss::Session::get().stop(false,"Level quit");PlayLayer::onQuit();}
- void onExit(){ss::Session::get().stop(false,"Level exited");PlayLayer::onExit();}
+ void onQuit(){ss::Session::get().quitLayer(this);PlayLayer::onQuit();}
+ void onExit(){ss::Session::get().layerExit(this);PlayLayer::onExit();}
+ void resume(){auto& s=ss::Session::get();s.startTransition(this);PlayLayer::resume();s.endTransition(this);}
  void pauseGame(bool unfocused){auto& s=ss::Session::get();
-  if(s.suppressFocusPause(unfocused))return;
+  if(s.owns(this)&&s.suppressFocusPause(unfocused))return;
+  s.startTransition(this);
   PlayLayer::pauseGame(unfocused);
-  if(s.audio()&&m_isPaused)s.stop(false,unfocused?"Audio pass lost focus":"Audio pass paused",true);
+  s.endTransition(this);
+  if(s.owns(this)&&s.audio()&&m_isPaused)s.stop(false,unfocused?"Audio pass lost focus":"Audio pass paused",true);
  }
 };
 class $modify(SSScheduler,CCScheduler){
- void update(float dt){auto& s=ss::Session::get();bool tick=s.tickingVideo();CCScheduler::update(s.dt(dt));s.afterUpdate(tick);}
+ void update(float dt){auto& s=ss::Session::get();s.checkLifecycle();bool tick=s.tickingVideo();CCScheduler::update(s.dt(dt));s.afterUpdate(tick);}
 };
 class $modify(SSBase,GJBaseGameLayer){
  void visit(){auto& session=ss::Session::get();if(session.skipPreview(this))return;
