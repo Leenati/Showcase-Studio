@@ -20,7 +20,7 @@ jobs:
           - gd: '2.2081'
             sdk: v5.10.1
           - gd: '2.2091'
-            sdk: v6.0.0
+            sdk: v6.1.0
     steps:
       - uses: actions/checkout@v4
       - name: Configure portable core tests
