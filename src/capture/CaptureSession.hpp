@@ -213,6 +213,7 @@ public:
         clearStatus();
         log::info("Showcase: active layer exited scene; waiting for return or confirmed departure");
     }
+    // Pausing can detach the PlayLayer without actually quitting the level. Give it a chance to return.
     void checkLifecycle() {
         if (!recording())
             return;
@@ -251,6 +252,7 @@ public:
             stop(false, "Level quit");
     }
     bool suppressFocusPause(bool unfocused) const { return ignoreFocusPause(video(), continueUnfocused, unfocused); }
+    // Advance the simulation by a fixed fraction of a video frame, independent of render speed.
     float dt(float orig) const { return tickingVideo() ? 1.f / float(c.fps * c.samples()) : orig; }
     void openOutputFolder() {
         try {
@@ -376,6 +378,7 @@ public:
             fail(e);
         }
     }
+    // Start only after the game's reset, so the first frame belongs to the new attempt.
     void afterReset(PlayLayer* layer) {
         if (audio() && active == layer && c.hideAudio) {
             wasVisible = layer->isVisible();
@@ -405,6 +408,7 @@ public:
             }
         }
     }
+    // Capture after drawing, not during update: game state and the rendered image must agree.
     void afterDraw() {
         checkLifecycle();
         if (!video() || !readyFrame)
@@ -441,6 +445,7 @@ public:
             fail(e);
         }
     }
+    // A matching level alone is not enough; the two passes must also agree on timing.
     std::string mergeLast(bool manual) {
         if (recording())
             return "Finish the current capture first.";

@@ -77,6 +77,7 @@ class Target {
         glTexImage2D(GL_TEXTURE_2D, 0, gl::RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         api->attachT(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
     }
+    // Read the oldest PBO first. Mapping too early would stall the GPU and defeat triple buffering.
     void collect(Process& encoder) {
         if (!pending)
             return;
@@ -190,6 +191,7 @@ public:
             status = api->check(gl::FRAMEBUFFER);
         }
         auto allocError = glGetError();
+        // Motion blur needs the individual samples on the CPU before the next output frame.
         if (status == gl::COMPLETE && allocError == GL_NO_ERROR && c.pbo && samples == 1) {
             try {
                 genBuffers = gl::load<gl::Gen>("glGenBuffers");
@@ -268,6 +270,7 @@ public:
         if (hideHud && hud)
             hud->setVisible(false);
         {
+            // Some levels use nested render textures. The render-texture hook needs to know our outer viewport.
             struct Guard {
                 Guard(GLuint f, int w, int h) {
                     offscreenVisit = true;
@@ -285,6 +288,7 @@ public:
         if (hideHud && hud)
             hud->setVisible(wasVisible);
         api->bindF(gl::READ_FRAMEBUFFER, fbo);
+        // Downsample on the GPU so the encoder only receives the requested output resolution.
         if (resolveFbo) {
             glDisable(GL_SCISSOR_TEST);
             api->bindF(gl::DRAW_FRAMEBUFFER, resolveFbo);
@@ -424,6 +428,7 @@ public:
         } else
             encoder.push(std::move(pixels));
     }
+    // The last few frames can still be in the PBO ring when the level ends.
     void flush(Process& encoder) {
         while (pending)
             collect(encoder);

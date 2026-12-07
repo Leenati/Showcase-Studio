@@ -103,6 +103,7 @@ inline Config settings() {
     c.validate();
     return c;
 }
+// Shared with the visit/render-texture hooks to distinguish the extra offscreen draw from normal gameplay.
 inline bool offscreenVisit = false;
 inline GLuint outerCaptureFbo = 0;
 inline int outerCaptureW = 0, outerCaptureH = 0;

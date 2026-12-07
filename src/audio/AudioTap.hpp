@@ -17,6 +17,7 @@ class AudioTap {
     Wav wav;
     static FMOD_RESULT F_CALLBACK
     capture(FMOD_DSP_STATE*, float* in, float* out, unsigned int length, int channels, int* outchannels) {
+        // This DSP is a tap, not an effect: the player should hear the original mixer output.
         if (outchannels && out && in) {
             *outchannels = channels;
             if (in != out)
@@ -35,6 +36,7 @@ class AudioTap {
             a.bad = true;
             return FMOD_OK;
         }
+        // Publish the new write position only after copying the PCM; the game thread may be draining it.
         size_t first = std::min(n, CAP - size_t(h % CAP));
         std::memcpy(a.ring.data() + h % CAP, in, first * sizeof(float));
         if (first < n)
@@ -82,6 +84,7 @@ public:
         engine->setEffectsVolume(float(effectsPercent) / 100.f);
         enabled = true;
     }
+    // Disk writes happen here on the game thread, never inside FMOD's real-time callback.
     void drain() {
         if (bad)
             throw std::runtime_error("Audio overflow or unsupported channel layout");

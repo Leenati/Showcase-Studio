@@ -122,6 +122,7 @@ class StudioPopup : public geode::Popup {
         track(node, Capture);
         inputs[i] = node;
     }
+    // Hidden text inputs must lose focus too, otherwise they can still consume keystrokes.
     void setPage(int next) {
         page = next;
         for (size_t i = 0; i < pages.size(); ++i)

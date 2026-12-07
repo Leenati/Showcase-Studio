@@ -164,6 +164,7 @@ void Process::start(const std::wstring& exe, const Args& args, const std::filesy
         }
     }
 }
+// Recycle frame storage; allocating a full RGBA image every frame is expensive at 4K.
 std::vector<unsigned char> Process::acquire(size_t bytes) {
     std::vector<unsigned char> frame;
     {
@@ -176,6 +177,7 @@ std::vector<unsigned char> Process::acquire(size_t bytes) {
     frame.resize(bytes);
     return frame;
 }
+// Backpressure is intentional. A slow encoder should slow the capture, not drop frames or grow RAM forever.
 void Process::push(std::vector<unsigned char>&& frame) {
     std::unique_lock lock(p->mutex);
     auto last = std::chrono::steady_clock::now();
@@ -247,6 +249,7 @@ void Process::abort() noexcept {
     }
     if (p->proc && WaitForSingleObject(p->proc, 0) != WAIT_OBJECT_0)
         TerminateProcess(p->proc, 1);
+    // Stop the child before joining: the worker may still be blocked in WriteFile.
     if (p->worker.joinable())
         p->worker.join();
     {
