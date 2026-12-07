@@ -1,4 +1,8 @@
 #include <Geode/Geode.hpp>
+#include <Geode/ui/Popup.hpp>
+#include <Geode/ui/TextInput.hpp>
+#include <Geode/ui/GeodeUI.hpp>
+#include <Geode/loader/SettingV3.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/CCScheduler.hpp>
@@ -123,6 +127,110 @@ public:
  }
 };
 }
+
+namespace ss {
+class StudioPopup : public geode::Popup {
+ static inline StudioPopup* current=nullptr;
+ std::array<geode::TextInput*,5> inputs{};
+ CCLabelBMFont* codecLabel=nullptr;
+ CCLabelBMFont* optionsLabel=nullptr;
+ Codec codec=Codec::Hevc;
+ bool hud=false,hideAudio=true,merge=true;
+ void label(const char* title,float x,float y,float scale=.38f){
+  auto* node=CCLabelBMFont::create(title,"bigFont.fnt");
+  node->setScale(scale);node->setPosition({x,y});m_mainLayer->addChild(node,2);
+ }
+ void button(const char* title,int tag,float x,float y,float scale=.43f){
+  auto* node=CCLabelBMFont::create(title,"goldFont.fnt");node->setScale(scale);
+  auto* item=CCMenuItemSpriteExtra::create(node,this,menu_selector(StudioPopup::clicked));
+  item->setTag(tag);item->setPosition({x,y});m_buttonMenu->addChild(item);
+ }
+ void refresh(){
+  static constexpr const char* names[]={"HEVC NVENC","H.264 NVENC","Software H.264","FFV1 lossless"};
+  codecLabel->setString(names[int(codec)]);
+  auto info=std::string("HUD: ")+(hud?"hidden":"visible")+"   Audio graphics: "+(hideAudio?"off":"on")+"   Merge: "+(merge?"on":"off");
+  optionsLabel->setString(info.c_str());
+ }
+ void load(Config c){
+  int values[]={c.width,c.height,c.fps,c.quality,c.tail};
+  for(size_t i=0;i<inputs.size();++i)inputs[i]->setString(std::to_string(values[i]).c_str());
+  codec=c.codec;hud=c.hideHud;hideAudio=c.hideAudio;merge=c.autoMerge;refresh();
+ }
+ bool apply(){
+  if(Session::get().recording())return false;
+  try{
+   int v[5]{};
+   for(size_t i=0;i<inputs.size();++i){
+    std::string raw=inputs[i]->getString().c_str();size_t used=0;v[i]=std::stoi(raw,&used);if(used!=raw.size())throw std::runtime_error("Invalid number");
+   }
+   Config c;c.width=v[0];c.height=v[1];c.fps=v[2];c.quality=v[3];c.tail=v[4];c.codec=codec;c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;c.validate();
+   auto* m=Mod::get();
+   m->setSettingValue<int64_t>("width",c.width);m->setSettingValue<int64_t>("height",c.height);m->setSettingValue<int64_t>("fps",c.fps);m->setSettingValue<int64_t>("quality",c.quality);m->setSettingValue<int64_t>("tail",c.tail);m->setSettingValue<int64_t>("encoder",int(c.codec));
+   m->setSettingValue<bool>("hide-hud",c.hideHud);m->setSettingValue<bool>("hide-audio-graphics",c.hideAudio);m->setSettingValue<bool>("auto-merge",c.autoMerge);
+   m->setSettingValue<int64_t>("preset",3);
+   auto saved=m->saveData();if(saved.isErr())log::warn("Showcase: could not persist settings");
+   log::info("Showcase: applied {}x{} at {} FPS",c.width,c.height,c.fps);return true;
+  }catch(const std::exception&){
+   FLAlertLayer::create("Invalid settings","Use even dimensions: 640-7680 x 360-4320. FPS 30-240, quality 0-35, tail 0-10.","OK")->show();return false;
+  }
+ }
+ void clicked(CCObject* sender){
+  int tag=static_cast<CCNode*>(sender)->getTag();
+  if(tag>=0&&tag<=2){
+   auto c=preset(tag);c.hideHud=hud;c.hideAudio=hideAudio;c.autoMerge=merge;
+   try{c.tail=std::stoi(inputs[4]->getString().c_str());}catch(...){}
+   load(c);return;
+  }
+  if(tag==3){codec=Codec((int(codec)+1)%4);refresh();return;}
+  if(tag==4){hud=!hud;refresh();return;}
+  if(tag==5){hideAudio=!hideAudio;refresh();return;}
+  if(tag==6){merge=!merge;refresh();return;}
+  if(tag==7){if(apply())FLAlertLayer::create("Showcase Studio","Settings applied. They will be used for the next capture, without restarting the game.","OK")->show();return;}
+  if(tag==8||tag==9){
+   if(!PlayLayer::get()){FLAlertLayer::create("Showcase Studio","Open a level first.","OK")->show();return;}
+   if(!apply())return;
+   Session::get().arm(tag==9);onClose(nullptr);
+   FLAlertLayer::create("Showcase Studio",tag==8?"Video armed. Restart the level with your macro ready.":"Audio armed. Disable speedhack and restart the same level.","OK")->show();return;
+  }
+  if(tag==10){Session::get().stop(false);onClose(nullptr);return;}
+  if(tag==11){onClose(nullptr);geode::openKeybindsPopup(geode::KeybindCategory::Universal,Mod::get());return;}
+  if(tag==12){onClose(nullptr);geode::openSettingsPopup(Mod::get());return;}
+ }
+ bool init(){
+  if(!geode::Popup::init(370.f,270.f))return false;
+  // The Popup menu is centered on its parent by the SDK; set its origin explicitly.
+  m_buttonMenu->setPosition({0,0});m_buttonMenu->setAnchorPoint({0,0});m_buttonMenu->ignoreAnchorPointForPosition(false);
+  setTitle("Showcase Studio");
+  button("1080p60",0,70,222);button("4K60",1,185,222);button("4K120",2,300,222);
+  const char* names[]={"Width","Height","FPS","CQ / CRF","Tail (sec)"};
+  for(size_t i=0;i<inputs.size();++i){
+   float x=42.f+71.5f*float(i);
+   label(names[i],x,195,.31f);
+   auto* field=geode::TextInput::create(63.f,names[i]);field->setCommonFilter(geode::CommonFilter::Uint);field->setMaxCharCount(5);field->setScale(.86f);field->setPosition({x,173});m_mainLayer->addChild(field,3);inputs[i]=field;
+  }
+  label("Encoder:",60,143);codecLabel=CCLabelBMFont::create("","bigFont.fnt");codecLabel->setScale(.38f);codecLabel->setPosition({184,143});m_mainLayer->addChild(codecLabel,2);button("Change",3,307,143);
+  optionsLabel=CCLabelBMFont::create("","bigFont.fnt");optionsLabel->setScale(.30f);optionsLabel->setPosition({185,115});m_mainLayer->addChild(optionsLabel,2);
+  button("Toggle HUD",4,66,95,.36f);button("Audio graphics",5,185,95,.36f);button("Auto merge",6,303,95,.36f);
+  button("Apply",7,55,64);button("Arm video",8,143,64);button("Arm audio",9,235,64);button("Cancel",10,323,64);
+  button("Keybinds",11,105,30);button("All settings",12,265,30);
+  try{load(settings());}catch(...){load(preset(2));}
+  return true;
+ }
+ ~StudioPopup() override{if(current==this)current=nullptr;}
+public:
+ static void open(){
+  if(current||Session::get().recording())return;
+  auto* p=new StudioPopup;
+  if(p->init()){p->autorelease();current=p;p->show();}else delete p;
+ }
+};
+}
+$on_mod(Loaded) {
+ geode::listenForKeybindSettingPresses("open-menu",[](geode::Keybind const&,bool down,bool repeat,double){
+  if(down&&!repeat)ss::StudioPopup::open();
+ });
+}
+
 class $modify(SSPlay,PlayLayer){
  void resetLevel(){auto& s=ss::Session::get();s.begin(this);PlayLayer::resetLevel();s.afterReset(this);}
  void levelComplete(){PlayLayer::levelComplete();ss::Session::get().complete(this);}
@@ -140,8 +248,9 @@ class $modify(SSPause,PauseLayer){
  void customSetup(){
   PauseLayer::customSetup();auto* menu=CCMenu::create();auto size=CCDirector::sharedDirector()->getWinSize();menu->setPosition({size.width/2,36});menu->setID("showcase-controls");
   auto add=[&](const char* title,SEL_MenuHandler callback,float x){auto* label=CCLabelBMFont::create(title,"bigFont.fnt");label->setScale(.42f);auto* btn=CCMenuItemSpriteExtra::create(label,this,callback);btn->setPosition({x,0});menu->addChild(btn);};
-  add("Arm video",menu_selector(SSPause::onVideo),-100);add("Arm audio",menu_selector(SSPause::onAudio),0);add("Cancel",menu_selector(SSPause::onCancel),100);addChild(menu,100);
+  add("Showcase Studio",menu_selector(SSPause::onStudio),0);addChild(menu,100);
  }
+ void onStudio(CCObject*){ss::StudioPopup::open();}
  void onVideo(CCObject*){ss::Session::get().arm(false);FLAlertLayer::create("Showcase Studio","Video armed. Restart the level with your Mega Hack macro ready. Presets: Geode mod settings.","OK")->show();}
  void onAudio(CCObject*){ss::Session::get().arm(true);FLAlertLayer::create("Showcase Studio","Audio armed. Disable speedhack and restart the SAME level using the same macro.","OK")->show();}
  void onCancel(CCObject*){ss::Session::get().stop(false);FLAlertLayer::create("Showcase Studio","Capture cancelled. Existing files are retained.","OK")->show();}
