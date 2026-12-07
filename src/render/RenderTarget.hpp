@@ -10,7 +10,8 @@ constexpr GLenum FRAMEBUFFER = 0x8D40, FRAMEBUFFER_BINDING = 0x8CA6, RENDERBUFFE
                  DEPTH24_STENCIL8 = 0x88F0, COMPLETE = 0x8CD5, RGBA8 = 0x8058, PACK_BUFFER = 0x88EB,
                  PACK_BUFFER_BINDING = 0x88ED, READ_FRAMEBUFFER = 0x8CA8, DRAW_FRAMEBUFFER = 0x8CA9,
                  READ_BINDING = 0x8CAA;
-template <class T> T load(const char* n) {
+template <class T>
+T load(const char* n) {
     auto p = wglGetProcAddress(n);
     auto val = reinterpret_cast<uintptr_t>(p);
     if (val <= 3 || val == uintptr_t(-1))
@@ -33,16 +34,19 @@ struct API {
     RBAttach attachR;
     Check check;
     API()
-        : genF(load<Gen>("glGenFramebuffers")), genR(load<Gen>("glGenRenderbuffers")),
-          delF(load<Del>("glDeleteFramebuffers")), delR(load<Del>("glDeleteRenderbuffers")),
-          bindF(load<Bind>("glBindFramebuffer")), bindR(load<Bind>("glBindRenderbuffer")),
-          bindBuffer(load<Bind>("glBindBuffer")), attachT(load<TexAttach>("glFramebufferTexture2D")),
+        : genF(load<Gen>("glGenFramebuffers")),
+          genR(load<Gen>("glGenRenderbuffers")),
+          delF(load<Del>("glDeleteFramebuffers")),
+          delR(load<Del>("glDeleteRenderbuffers")),
+          bindF(load<Bind>("glBindFramebuffer")),
+          bindR(load<Bind>("glBindRenderbuffer")),
+          bindBuffer(load<Bind>("glBindBuffer")),
+          attachT(load<TexAttach>("glFramebufferTexture2D")),
           storageR(load<RBStorage>("glRenderbufferStorage")),
           attachR(load<RBAttach>("glFramebufferRenderbuffer")),
-          check(load<Check>("glCheckFramebufferStatus")) {
-    }
+          check(load<Check>("glCheckFramebufferStatus")) {}
 };
-} // namespace gl
+}  // namespace gl
 class Target {
     std::unique_ptr<gl::API> api;
     GLuint fbo = 0, tex = 0, depth = 0, resolveFbo = 0, resolveTex = 0, nativeFbo = 0, nativeTex = 0;
@@ -58,15 +62,13 @@ class Target {
     MapBufferRange mapBuffer = nullptr;
     UnmapBuffer unmapBuffer = nullptr;
     Blit blit = nullptr;
-    std::array<GLuint, 3> buffers{};
+    std::array<GLuint, 3> buffers {};
     size_t head = 0, pending = 0;
     bool async = false, native = false;
     TemporalAccumulator temporal;
     std::vector<unsigned char> temporalFrame;
     int samples = 1;
-    size_t bytes() const {
-        return size_t(w) * h * 4;
-    }
+    size_t bytes() const { return size_t(w) * h * 4; }
     void colorTexture(GLuint& t, int width, int height) {
         glGenTextures(1, &t);
         glBindTexture(GL_TEXTURE_2D, t);
@@ -98,12 +100,8 @@ class Target {
     }
 
 public:
-    bool asynchronous() const {
-        return async;
-    }
-    size_t pendingFrames() const {
-        return pending;
-    }
+    bool asynchronous() const { return async; }
+    size_t pendingFrames() const { return pending; }
     uint64_t allocatedGpuBytes() const {
         uint64_t total = 0;
         auto imageBytes = [](int width, int height) { return uint64_t(width) * height * 4; };
@@ -145,7 +143,7 @@ public:
         native = false;
         nativeFbo = nativeTex = 0;
         nativeW = nativeH = 0;
-        temporal = TemporalAccumulator{};
+        temporal = TemporalAccumulator {};
         std::vector<unsigned char>().swap(temporalFrame);
         samples = 1;
         depth = fbo = tex = resolveFbo = resolveTex = 0;
@@ -210,8 +208,7 @@ public:
                     throw std::runtime_error("PBO allocation failed");
                 async = true;
             } catch (const std::exception& e) {
-                if (delBuffers &&
-                    std::any_of(buffers.begin(), buffers.end(), [](GLuint b) { return b != 0; }))
+                if (delBuffers && std::any_of(buffers.begin(), buffers.end(), [](GLuint b) { return b != 0; }))
                     delBuffers(GLsizei(buffers.size()), buffers.data());
                 buffers = {};
                 async = false;
@@ -227,8 +224,7 @@ public:
         glBindTexture(GL_TEXTURE_2D, oldTex);
         if (status != gl::COMPLETE || allocError != GL_NO_ERROR) {
             close();
-            throw std::runtime_error(
-                "Offscreen framebuffer allocation failed; lower supersampling or resolution");
+            throw std::runtime_error("Offscreen framebuffer allocation failed; lower supersampling or resolution");
         }
     }
     void frame(PlayLayer* layer, bool hideHud, Process& encoder, bool lastSample = true) {
@@ -245,10 +241,9 @@ public:
             } else
                 pixels = encoder.acquire(bytes());
         }
-        GLint draw = 0, read = 0, vp[4]{}, pack = 0, packBuffer = 0, rowLength = 0, skipRows = 0,
-              skipPixels = 0;
-        GLfloat clear[4]{};
-        GLboolean color[4]{}, depthMask{};
+        GLint draw = 0, read = 0, vp[4] {}, pack = 0, packBuffer = 0, rowLength = 0, skipRows = 0, skipPixels = 0;
+        GLfloat clear[4] {};
+        GLboolean color[4] {}, depthMask {};
         auto scissor = glIsEnabled(GL_SCISSOR_TEST);
         glGetIntegerv(gl::FRAMEBUFFER_BINDING, &draw);
         glGetIntegerv(gl::READ_BINDING, &read);
@@ -334,8 +329,7 @@ public:
     }
     // Read the original game-layer draw before sibling overlays are rendered.
     // Preserve the game's own shader textures and viewport; scale the completed native frame.
-    void nativeFrame(GLint source, const GLint* viewport, GLint sourceSamples, Process& encoder,
-                     bool lastSample) {
+    void nativeFrame(GLint source, const GLint* viewport, GLint sourceSamples, Process& encoder, bool lastSample) {
         if (viewport[2] <= 0 || viewport[3] <= 0)
             throw std::runtime_error("Native capture has no valid viewport");
         if (async && pending == buffers.size())
@@ -351,8 +345,7 @@ public:
             } else
                 pixels = encoder.acquire(bytes());
         }
-        GLint draw = 0, read = 0, oldTex = 0, pack = 0, packBuffer = 0, rowLength = 0, skipRows = 0,
-              skipPixels = 0;
+        GLint draw = 0, read = 0, oldTex = 0, pack = 0, packBuffer = 0, rowLength = 0, skipRows = 0, skipPixels = 0;
         auto scissor = glIsEnabled(GL_SCISSOR_TEST);
         glGetIntegerv(gl::FRAMEBUFFER_BINDING, &draw);
         glGetIntegerv(gl::READ_BINDING, &read);
@@ -436,4 +429,4 @@ public:
             collect(encoder);
     }
 };
-} // namespace ss
+}  // namespace ss

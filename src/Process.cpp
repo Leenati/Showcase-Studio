@@ -33,16 +33,19 @@ static std::wstring resolveFFmpeg(const std::wstring& configured) {
         DWORD length = GetEnvironmentVariableW(L"PATH", path.data(), count);
         if (length && length < count) {
             std::wstring found(32768, L'\0');
-            DWORD n = SearchPathW(path.c_str(), requested.c_str(), nullptr, static_cast<DWORD>(found.size()),
-                                  found.data(), nullptr);
+            DWORD n = SearchPathW(
+                path.c_str(), requested.c_str(), nullptr, static_cast<DWORD>(found.size()), found.data(), nullptr
+            );
             if (n && n < found.size()) {
                 found.resize(n);
                 return found;
             }
         }
     }
-    throw std::runtime_error("FFmpeg not found: put ffmpeg.exe beside GeometryDash.exe, add it to PATH, or "
-                             "set its full path in mod settings");
+    throw std::runtime_error(
+        "FFmpeg not found: put ffmpeg.exe beside GeometryDash.exe, add it to PATH, or "
+        "set its full path in mod settings"
+    );
 }
 struct Process::Impl {
     HANDLE proc = nullptr, input = nullptr;
@@ -57,8 +60,7 @@ struct Process::Impl {
     std::atomic<DWORD> writeError = 0;
     std::string result;
 };
-Process::Process() : p(std::make_unique<Impl>()) {
-}
+Process::Process() : p(std::make_unique<Impl>()) {}
 Process::~Process() {
     abort();
 }
@@ -68,7 +70,7 @@ void Process::start(const std::wstring& exe, const Args& args, const std::filesy
     const auto executable = resolveFFmpeg(exe);
     if (pipe)
         p->freeFrames.reserve(3);
-    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    SECURITY_ATTRIBUTES sa {sizeof(sa), nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;
     if (pipe && !CreatePipe(&rd, &wr, &sa, 0))
         throw std::runtime_error("CreatePipe failed");
@@ -77,10 +79,9 @@ void Process::start(const std::wstring& exe, const Args& args, const std::filesy
         CloseHandle(wr);
         throw std::runtime_error("Pipe flags failed");
     }
-    HANDLE lf = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL, nullptr);
-    HANDLE nul =
-        CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    HANDLE lf =
+        CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
     if (lf == INVALID_HANDLE_VALUE || nul == INVALID_HANDLE_VALUE) {
         if (rd)
             CloseHandle(rd);
@@ -92,18 +93,19 @@ void Process::start(const std::wstring& exe, const Args& args, const std::filesy
             CloseHandle(nul);
         throw std::runtime_error("Cannot create encoder log");
     }
-    STARTUPINFOW si{};
+    STARTUPINFOW si {};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = pipe ? rd : nul;
     si.hStdOutput = lf;
     si.hStdError = lf;
-    PROCESS_INFORMATION pi{};
+    PROCESS_INFORMATION pi {};
     std::wstring cmd = quote(executable);
     for (auto& x : args)
         cmd += L" " + quote(x);
-    BOOL ok = CreateProcessW(executable.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                             nullptr, nullptr, &si, &pi);
+    BOOL ok = CreateProcessW(
+        executable.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi
+    );
     if (rd)
         CloseHandle(rd);
     CloseHandle(lf);
@@ -178,8 +180,7 @@ void Process::push(std::vector<unsigned char>&& frame) {
     std::unique_lock lock(p->mutex);
     auto last = std::chrono::steady_clock::now();
     auto bytes = p->written.load();
-    while (p->q.size() >= 3 && !p->bad && !p->closing && p->proc &&
-           WaitForSingleObject(p->proc, 0) == WAIT_TIMEOUT) {
+    while (p->q.size() >= 3 && !p->bad && !p->closing && p->proc && WaitForSingleObject(p->proc, 0) == WAIT_TIMEOUT) {
         p->cv.wait_for(lock, std::chrono::milliseconds(250));
         auto current = p->written.load();
         if (current != bytes) {
@@ -187,8 +188,7 @@ void Process::push(std::vector<unsigned char>&& frame) {
             last = std::chrono::steady_clock::now();
         }
         if (std::chrono::steady_clock::now() - last >= std::chrono::seconds(120))
-            throw std::runtime_error(
-                "FFmpeg made no input progress for 120 seconds; check disk and encoder log");
+            throw std::runtime_error("FFmpeg made no input progress for 120 seconds; check disk and encoder log");
     }
     if (p->bad || p->closing || !p->proc || WaitForSingleObject(p->proc, 0) != WAIT_TIMEOUT)
         throw std::runtime_error("FFmpeg stopped: " + diagnostic());
@@ -216,8 +216,7 @@ bool Process::finish(unsigned timeout) {
             bytes = current;
             last = std::chrono::steady_clock::now();
         }
-        if (wait == WAIT_FAILED ||
-            std::chrono::steady_clock::now() - last >= std::chrono::milliseconds(timeout)) {
+        if (wait == WAIT_FAILED || std::chrono::steady_clock::now() - last >= std::chrono::milliseconds(timeout)) {
             timedOut = true;
             TerminateProcess(p->proc, 1);
             p->bad = true;
@@ -229,9 +228,10 @@ bool Process::finish(unsigned timeout) {
     DWORD code = 1;
     GetExitCodeProcess(p->proc, &code);
     bool ok = !p->bad && code == 0;
-    p->result = timedOut ? "FFmpeg finalization timed out"
-                         : ("FFmpeg exit code " + std::to_string(code) + ", pipe error " +
-                            std::to_string(p->writeError.load()));
+    p->result =
+        timedOut
+            ? "FFmpeg finalization timed out"
+            : ("FFmpeg exit code " + std::to_string(code) + ", pipe error " + std::to_string(p->writeError.load()));
     abort();
     return ok;
 }
@@ -268,8 +268,8 @@ std::string Process::diagnostic() const {
     DWORD code = 0;
     if (p->proc)
         GetExitCodeProcess(p->proc, &code);
-    return "process exit code " + std::to_string(code) + ", pipe error " +
-           std::to_string(p->writeError.load()) + ", frames written " + std::to_string(p->frames.load());
+    return "process exit code " + std::to_string(code) + ", pipe error " + std::to_string(p->writeError.load()) +
+           ", frames written " + std::to_string(p->frames.load());
 }
 uint64_t Process::framesWritten() const {
     return p->frames.load();
@@ -281,4 +281,4 @@ bool Process::resourcesReleased() const {
 bool Process::failed() const {
     return p->bad;
 }
-} // namespace ss
+}  // namespace ss

@@ -15,8 +15,8 @@ class AudioTap {
     float music = 1, sfx = 1;
     bool volumeSet = false, wavOpen = false;
     Wav wav;
-    static FMOD_RESULT F_CALLBACK capture(FMOD_DSP_STATE*, float* in, float* out, unsigned int length,
-                                          int channels, int* outchannels) {
+    static FMOD_RESULT F_CALLBACK
+    capture(FMOD_DSP_STATE*, float* in, float* out, unsigned int length, int channels, int* outchannels) {
         if (outchannels && out && in) {
             *outchannels = channels;
             if (in != out)
@@ -55,8 +55,7 @@ public:
         auto* sys = engine->m_system;
         int hz = 0, channels = 0;
         FMOD_SPEAKERMODE mode = FMOD_SPEAKERMODE_DEFAULT;
-        if (sys->getSoftwareFormat(&hz, &mode, &channels) != FMOD_OK || hz <= 0 ||
-            mode != FMOD_SPEAKERMODE_STEREO)
+        if (sys->getSoftwareFormat(&hz, &mode, &channels) != FMOD_OK || hz <= 0 || mode != FMOD_SPEAKERMODE_STEREO)
             throw std::runtime_error("FMOD mixer must use stereo output");
         if (sys->getMasterChannelGroup(&master) != FMOD_OK || !master)
             throw std::runtime_error("FMOD master unavailable");
@@ -65,7 +64,7 @@ public:
         head = 0;
         tail = 0;
         bad = false;
-        FMOD_DSP_DESCRIPTION desc{};
+        FMOD_DSP_DESCRIPTION desc {};
         desc.pluginsdkversion = FMOD_PLUGIN_SDK_VERSION;
         std::strcpy(desc.name, "Showcase PCM tap");
         desc.version = 1;
@@ -123,4 +122,4 @@ public:
         return wav.seconds();
     }
 };
-} // namespace ss
+}  // namespace ss

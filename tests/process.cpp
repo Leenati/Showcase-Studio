@@ -14,7 +14,7 @@ int main(int argc, char** argv) {
         if (std::string(argv[1]) == "fail")
             return 7;
         _setmode(_fileno(stdin), _O_BINARY);
-        std::array<char, 4096> buf{};
+        std::array<char, 4096> buf {};
         uint64_t bytes = 0;
         while (std::cin.read(buf.data(), buf.size()) || std::cin.gcount())
             bytes += uint64_t(std::cin.gcount());

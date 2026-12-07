@@ -12,10 +12,10 @@ class StudioPopup : public geode::Popup {
         float width = 0;
     };
     std::array<std::vector<CCNode*>, 3> pages;
-    std::array<Control, 40> controls{};
+    std::array<Control, 40> controls {};
     bool shaderSafe = true;
-    std::array<geode::TextInput*, 9> inputs{};
-    std::array<int, 9> inputPages{Video, Video, Video, Video, Capture, Video, Capture, Capture, Capture};
+    std::array<geode::TextInput*, 9> inputs {};
+    std::array<int, 9> inputPages {Video, Video, Video, Video, Capture, Video, Capture, Capture, Capture};
     int page = Video, slot = 1;
     Config draft;
     CCLabelBMFont* summary = nullptr;
@@ -34,8 +34,15 @@ class StudioPopup : public geode::Popup {
         track(node, p);
         return node;
     }
-    CCLabelBMFont* label(const char* value, float x, float y, float scale = .30f, int p = Always,
-                         bool left = false, ccColor3B tint = {210, 220, 232}) {
+    CCLabelBMFont* label(
+        const char* value,
+        float x,
+        float y,
+        float scale = .30f,
+        int p = Always,
+        bool left = false,
+        ccColor3B tint = {210, 220, 232}
+    ) {
         auto* node = CCLabelBMFont::create(value, "bigFont.fnt");
         node->setScale(scale);
         node->setColor(tint);
@@ -50,8 +57,17 @@ class StudioPopup : public geode::Popup {
         rect(x, y, w, h, {52, 72, 93, 255}, p);
         rect(x + 1, y + 1, w - 2, h - 2, {20, 30, 44, 255}, p, 2);
     }
-    void button(const char* title, int tag, float x, float y, float w, float h, int p = Always,
-                ccColor4B color = {44, 62, 82, 255}, float scale = .34f) {
+    void button(
+        const char* title,
+        int tag,
+        float x,
+        float y,
+        float w,
+        float h,
+        int p = Always,
+        ccColor4B color = {44, 62, 82, 255},
+        float scale = .34f
+    ) {
         auto* node = CCNode::create();
         node->setContentSize({w, h});
         node->setAnchorPoint({.5f, .5f});
@@ -76,10 +92,10 @@ class StudioPopup : public geode::Popup {
         v.text->setString(str.c_str());
         v.text->limitLabelWidth(v.width - 9, .31f, .16f);
         v.text->setColor(color);
-        v.fill->setColor(selected ? ccColor3B{36, 87, 94} : ccColor3B{37, 51, 70});
+        v.fill->setColor(selected ? ccColor3B {36, 87, 94} : ccColor3B {37, 51, 70});
     }
     void toggle(int tag, bool on) {
-        value(tag, on ? "ON" : "OFF", on ? ccColor3B{164, 255, 194} : ccColor3B{181, 191, 205}, on);
+        value(tag, on ? "ON" : "OFF", on ? ccColor3B {164, 255, 194} : ccColor3B {181, 191, 205}, on);
     }
     void field(size_t i, const char* caption, float x, float y, float w, int p, bool left = false) {
         if (left)
@@ -121,60 +137,64 @@ class StudioPopup : public geode::Popup {
         }
         for (int i = 0; i < 3; ++i) {
             auto& tab = controls[30 + i];
-            tab.fill->setColor(i == page ? ccColor3B{44, 100, 124} : ccColor3B{35, 48, 66});
-            tab.text->setColor(i == page ? ccColor3B{190, 247, 255} : ccColor3B{181, 194, 210});
+            tab.fill->setColor(i == page ? ccColor3B {44, 100, 124} : ccColor3B {35, 48, 66});
+            tab.text->setColor(i == page ? ccColor3B {190, 247, 255} : ccColor3B {181, 194, 210});
         }
     }
     void refresh() {
-        static constexpr const char* codecs[] = {"HEVC NVENC", "H.264 NVENC", "Software H.264",
-                                                 "FFV1 lossless", "HEVC NVENC 10-bit"};
+        static constexpr const char* codecs[] = {
+            "HEVC NVENC", "H.264 NVENC", "Software H.264", "FFV1 lossless", "HEVC NVENC 10-bit"
+        };
         value(3, codecs[int(draft.codec)]);
         toggle(4, !draft.hideHud);
         toggle(5, !draft.hideAudio);
         toggle(6, draft.autoMerge);
         value(13, draft.pbo ? "PBO" : "Sync", {205, 238, 255}, draft.pbo);
         static constexpr const char* aa[] = {"1x", "1.5x", "2x"};
-        value(14, shaderSafe ? "N/A" : aa[draft.supersample],
-              shaderSafe ? ccColor3B{130, 145, 163} : ccColor3B{226, 234, 244});
+        value(
+            14, shaderSafe ? "N/A" : aa[draft.supersample],
+            shaderSafe ? ccColor3B {130, 145, 163} : ccColor3B {226, 234, 244}
+        );
         value(25, shaderSafe ? "Shader safe" : "Offscreen", {205, 238, 255}, true);
         bool nvenc = draft.codec == Codec::Hevc || draft.codec == Codec::H264 || draft.codec == Codec::Hevc10;
-        value(15, nvenc ? "P" + std::to_string(draft.nvencPreset) : "N/A",
-              nvenc ? ccColor3B{226, 234, 244} : ccColor3B{130, 145, 163});
+        value(
+            15, nvenc ? "P" + std::to_string(draft.nvencPreset) : "N/A",
+            nvenc ? ccColor3B {226, 234, 244} : ccColor3B {130, 145, 163}
+        );
         toggle(22, draft.progress);
         if (shaderSafe)
             value(23, "N/A", {130, 145, 163});
         else
             toggle(23, draft.skipPreview);
         toggle(24, autoArm);
-        value(20, draft.motionSamples == 1 ? "OFF" : std::to_string(draft.motionSamples) + "x",
-              {205, 238, 255}, draft.motionSamples > 1);
+        value(
+            20, draft.motionSamples == 1 ? "OFF" : std::to_string(draft.motionSamples) + "x", {205, 238, 255},
+            draft.motionSamples > 1
+        );
         auto name = Mod::get()->getSettingValue<std::string>("preset-name-" + std::to_string(slot));
         if (name.empty())
             name = "Slot " + std::to_string(slot);
         value(16, std::to_string(slot) + ": " + name);
         auto saved = Mod::get()->getSavedValue<std::string>("user-preset-" + std::to_string(slot), "");
-        toolHint->setString(saved.empty() ? "Selected slot is empty"
-                                          : "Selected slot contains a saved preset");
+        toolHint->setString(saved.empty() ? "Selected slot is empty" : "Selected slot contains a saved preset");
         toolHint->limitLabelWidth(350, .27f, .18f);
         updateSummary();
     }
     void updateSummary() {
-        auto str = std::string(inputs[0]->getString().c_str()) + " x " + inputs[1]->getString().c_str() +
-                   "  /  " + inputs[2]->getString().c_str() + " FPS";
+        auto str = std::string(inputs[0]->getString().c_str()) + " x " + inputs[1]->getString().c_str() + "  /  " +
+                   inputs[2]->getString().c_str() + " FPS";
         summary->setString(str.c_str());
         summary->limitLabelWidth(300, .28f, .17f);
         auto readout = shaderSafe ? "Native source / scaled output" : "Full-resolution offscreen output";
         renderHint->setString(readout);
         renderHint->limitLabelWidth(350, .22f, .16f);
         bool motion = draft.motionSamples > 1 && inputs[6]->getString() != "0";
-        captureHint->setString(motion ? "Motion blur uses sync readback"
-                                      : "PBO available when motion blur is off");
+        captureHint->setString(motion ? "Motion blur uses sync readback" : "PBO available when motion blur is off");
         captureHint->limitLabelWidth(170, .21f, .14f);
     }
     void load(Config c) {
         draft = c;
-        int values[] = {c.width,   c.height,  c.fps,   c.quality, c.tail,
-                        c.bitrate, c.shutter, c.music, c.effects, 0};
+        int values[] = {c.width, c.height, c.fps, c.quality, c.tail, c.bitrate, c.shutter, c.music, c.effects, 0};
         for (size_t i = 0; i < 9; ++i)
             inputs[i]->setString(std::to_string(values[i]).c_str());
         refresh();
@@ -221,11 +241,13 @@ class StudioPopup : public geode::Popup {
             m->setSettingValue<int64_t>("supersample", c.supersample);
             m->setSettingValue<int64_t>("nvenc-preset", c.nvencPreset);
             m->setSettingValue<int64_t>("bitrate-mbps", c.bitrate);
-            m->setSettingValue<int64_t>("motion-samples", c.motionSamples == 16  ? 4
-                                                          : c.motionSamples == 8 ? 3
-                                                          : c.motionSamples == 4 ? 2
-                                                          : c.motionSamples == 2 ? 1
-                                                                                 : 0);
+            m->setSettingValue<int64_t>(
+                "motion-samples", c.motionSamples == 16  ? 4
+                                  : c.motionSamples == 8 ? 3
+                                  : c.motionSamples == 4 ? 2
+                                  : c.motionSamples == 2 ? 1
+                                                         : 0
+            );
             m->setSettingValue<int64_t>("motion-shutter", c.shutter);
             m->setSettingValue<int64_t>("music-volume", c.music);
             m->setSettingValue<int64_t>("effects-volume", c.effects);
@@ -241,10 +263,12 @@ class StudioPopup : public geode::Popup {
             log::info("Showcase: applied {}x{} at {} FPS", c.width, c.height, c.fps);
             return true;
         } catch (const std::exception&) {
-            FLAlertLayer::create("Invalid settings",
-                                 "Even dimensions: 640-7680 x 360-4320. FPS 30-240; CQ 0-35; tail 0-10; "
-                                 "bitrate 0-500; shutter and volumes 0-100.",
-                                 "OK")
+            FLAlertLayer::create(
+                "Invalid settings",
+                "Even dimensions: 640-7680 x 360-4320. FPS 30-240; CQ 0-35; tail 0-10; "
+                "bitrate 0-500; shutter and volumes 0-100.",
+                "OK"
+            )
                 ->show();
             return false;
         }
@@ -286,10 +310,12 @@ class StudioPopup : public geode::Popup {
             draft.pbo = !draft.pbo;
         else if (tag == 14) {
             if (shaderSafe) {
-                FLAlertLayer::create("Shader-safe capture",
-                                     "This mode records the native game framebuffer and scales to the output "
-                                     "resolution. Switch to Offscreen to use SSAA.",
-                                     "OK")
+                FLAlertLayer::create(
+                    "Shader-safe capture",
+                    "This mode records the native game framebuffer and scales to the output "
+                    "resolution. Switch to Offscreen to use SSAA.",
+                    "OK"
+                )
                     ->show();
                 return;
             }
@@ -325,10 +351,12 @@ class StudioPopup : public geode::Popup {
                 return;
             Session::get().arm(tag == 9);
             onClose(nullptr);
-            FLAlertLayer::create("Showcase Studio",
-                                 tag == 8 ? "Video armed. Restart the level with your macro ready."
-                                          : "Audio armed. Disable speedhack and restart the same level.",
-                                 "OK")
+            FLAlertLayer::create(
+                "Showcase Studio",
+                tag == 8 ? "Video armed. Restart the level with your macro ready."
+                         : "Audio armed. Disable speedhack and restart the same level.",
+                "OK"
+            )
                 ->show();
             return;
         } else if (tag == 10) {
@@ -360,8 +388,7 @@ class StudioPopup : public geode::Popup {
             return;
         } else if (tag == 18) {
             try {
-                auto saved =
-                    Mod::get()->getSavedValue<std::string>("user-preset-" + std::to_string(slot), "");
+                auto saved = Mod::get()->getSavedValue<std::string>("user-preset-" + std::to_string(slot), "");
                 if (saved.empty())
                     throw std::runtime_error("This preset slot is empty.");
                 load(deserializePreset(saved));
@@ -376,18 +403,21 @@ class StudioPopup : public geode::Popup {
             Session::get().openOutputFolder();
             return;
         } else if (tag == 19) {
-            geode::createQuickPopup("Manual merge",
-                                    "Merge the last completed pair? The audio offset in Advanced is applied. "
-                                    "Originals are retained.",
-                                    "Cancel", "Merge", [](FLAlertLayer*, bool yes) {
-                                        if (!yes)
-                                            return;
-                                        auto error = Session::get().mergeLast(true);
-                                        FLAlertLayer::create(
-                                            "Showcase Studio",
-                                            error.empty() ? "Merged successfully." : error.c_str(), "OK")
-                                            ->show();
-                                    });
+            geode::createQuickPopup(
+                "Manual merge",
+                "Merge the last completed pair? The audio offset in Advanced is applied. "
+                "Originals are retained.",
+                "Cancel", "Merge",
+                [](FLAlertLayer*, bool yes) {
+                    if (!yes)
+                        return;
+                    auto error = Session::get().mergeLast(true);
+                    FLAlertLayer::create(
+                        "Showcase Studio", error.empty() ? "Merged successfully." : error.c_str(), "OK"
+                    )
+                        ->show();
+                }
+            );
             return;
         }
         refresh();
@@ -499,7 +529,7 @@ public:
             delete p;
     }
 };
-} // namespace ss
+}  // namespace ss
 
 void ss::openStudio() {
     StudioPopup::open();

@@ -36,13 +36,16 @@ int main() {
     c.codec = Codec::Hevc10;
     check(c.renderWidth() == 5760 && c.renderHeight() == 3240, "SSAA 1.5x");
     auto restored = deserializePreset(serializePreset(c));
-    check(restored.width == 3840 && restored.pbo && !restored.progress && restored.supersample == 1 &&
-              restored.nvencPreset == 4 && restored.codec == Codec::Hevc10,
-          "preset roundtrip");
+    check(
+        restored.width == 3840 && restored.pbo && !restored.progress && restored.supersample == 1 &&
+            restored.nvencPreset == 4 && restored.codec == Codec::Hevc10,
+        "preset roundtrip"
+    );
     a = videoArgs(restored, L"10bit.mp4");
-    check(std::find(a.begin(), a.end(), L"main10") != a.end() &&
-              std::find(a.begin(), a.end(), L"p4") != a.end(),
-          "10bit and NVENC preset");
+    check(
+        std::find(a.begin(), a.end(), L"main10") != a.end() && std::find(a.begin(), a.end(), L"p4") != a.end(),
+        "10bit and NVENC preset"
+    );
     check(std::find(a.begin(), a.end(), L"3840x2160") != a.end(), "SSAA output size");
     c.width = 642;
     c.height = 362;
@@ -54,8 +57,7 @@ int main() {
         malformed = true;
     }
     check(malformed, "malformed preset");
-    check(safeLevelName(L"CON") == L"level-CON" && safeLevelName(L"a/b: .") == L"level-a_b_",
-          "safe output name");
+    check(safeLevelName(L"CON") == L"level-CON" && safeLevelName(L"a/b: .") == L"level-a_b_", "safe output name");
     c = preset(2);
     c.motionSamples = 8;
     c.shutter = 50;
@@ -65,16 +67,18 @@ int main() {
     c.skipPreview = true;
     check(c.samples() == 8 && c.exposureSamples() == 4, "motion exposure");
     auto v4 = deserializePreset(serializePreset(c));
-    check(v4.motionSamples == 8 && v4.shutter == 50 && v4.music == 85 && v4.effects == 30 &&
-              v4.bitrate == 100 && v4.skipPreview,
-          "v4 preset");
+    check(
+        v4.motionSamples == 8 && v4.shutter == 50 && v4.music == 85 && v4.effects == 30 && v4.bitrate == 100 &&
+            v4.skipPreview,
+        "v4 preset"
+    );
     auto legacy = deserializePreset("1 3840 2160 120 15 5 0 0 1 1 0 1 0 6");
-    check(legacy.motionSamples == 1 && legacy.music == 100 && legacy.bitrate == 0,
-          "legacy preset compatibility");
+    check(legacy.motionSamples == 1 && legacy.music == 100 && legacy.bitrate == 0, "legacy preset compatibility");
     a = videoArgs(c, L"test.mp4");
-    check(std::find(a.begin(), a.end(), L"100M") != a.end() &&
-              std::find(a.begin(), a.end(), L"-cq") == a.end(),
-          "bitrate mode");
+    check(
+        std::find(a.begin(), a.end(), L"100M") != a.end() && std::find(a.begin(), a.end(), L"-cq") == a.end(),
+        "bitrate mode"
+    );
     TemporalAccumulator acc;
     std::vector<unsigned char> t = {0, 10, 200, 255}, u = {100, 20, 100, 255};
     acc.add(t);
@@ -100,27 +104,33 @@ int main() {
         auto probe = encoderCheckArgs(config);
         auto normal = videoArgs(config, L"test.mkv");
         auto codec = std::find(normal.begin(), normal.end(), L"-c:v");
-        check(codec != normal.end() && std::find(probe.begin(), probe.end(), *(codec + 1)) != probe.end(),
-              "probe uses selected codec");
-        check(probe.back() == L"-" &&
-                  std::find(probe.begin(), probe.end(), L"color=c=black:s=1920x1080:r=60") != probe.end(),
-              "probe dimensions and null output");
+        check(
+            codec != normal.end() && std::find(probe.begin(), probe.end(), *(codec + 1)) != probe.end(),
+            "probe uses selected codec"
+        );
+        check(
+            probe.back() == L"-" &&
+                std::find(probe.begin(), probe.end(), L"color=c=black:s=1920x1080:r=60") != probe.end(),
+            "probe dimensions and null output"
+        );
         check(std::find(probe.begin(), probe.end(), L"-frames:v") != probe.end(), "single frame probe");
     }
-    check(captureTick(true, true, false) && !captureTick(true, true, true) &&
-              !captureTick(false, true, false) && !captureTick(true, false, false),
-          "paused video tick policy");
-    check(ignoreFocusPause(true, true, true) && !ignoreFocusPause(true, false, true) &&
-              !ignoreFocusPause(false, true, true) && !ignoreFocusPause(true, true, false),
-          "focus pause policy");
+    check(
+        captureTick(true, true, false) && !captureTick(true, true, true) && !captureTick(false, true, false) &&
+            !captureTick(true, false, false),
+        "paused video tick policy"
+    );
+    check(
+        ignoreFocusPause(true, true, true) && !ignoreFocusPause(true, false, true) &&
+            !ignoreFocusPause(false, true, true) && !ignoreFocusPause(true, true, false),
+        "focus pause policy"
+    );
     using P = LayerPresence;
     check(layerPresence(true, true, true, false, false, false) == P::Running, "active layer");
     check(layerPresence(true, true, true, true, true, false) == P::Waiting, "pause transition");
-    check(layerPresence(true, false, false, true, false, true) == P::Waiting,
-          "paused detached layer never expires");
+    check(layerPresence(true, false, false, true, false, true) == P::Waiting, "paused detached layer never expires");
     check(layerPresence(true, false, false, false, false, false) == P::Waiting, "resume grace period");
-    check(layerPresence(true, true, true, false, false, true) == P::Running,
-          "same layer returns after pause");
+    check(layerPresence(true, true, true, false, false, true) == P::Running, "same layer returns after pause");
     check(layerPresence(true, false, false, false, false, true) == P::Gone, "confirmed scene departure");
     check(layerPresence(false, false, false, true, true, false) == P::Gone, "destroyed layer cannot resume");
     std::cout << "All core checks passed\n";

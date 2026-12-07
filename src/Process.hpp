@@ -22,4 +22,4 @@ public:
     void abort() noexcept;
     bool failed() const;
 };
-} // namespace ss
+}  // namespace ss

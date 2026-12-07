@@ -24,7 +24,7 @@ class Session {
     geode::WeakRef<PlayLayer> activeRef;
     unsigned transitionDepth = 0;
     bool layerWaiting = false;
-    Clock::time_point detachedSince{};
+    Clock::time_point detachedSince {};
     bool wasVisible = true, hidden = false, ending = false, readyFrame = false;
     uint64_t frames = 0, endFrame = 0;
     int sampleIndex = 0;
@@ -33,7 +33,7 @@ class Session {
     Clock::time_point endTime, started, lastStatus, lastDiskCheck;
     CCLabelBMFont* status = nullptr;
     uint64_t lastFrames = 0;
-    MemorySample memoryBefore{}, memoryPeak{}, memoryAfter{};
+    MemorySample memoryBefore {}, memoryPeak {}, memoryAfter {};
     uint64_t gpuPeak = 0;
     void sampleResources() {
         auto sample = memorySample();
@@ -62,8 +62,7 @@ class Session {
         std::error_code ec;
         auto space = fs::space(pass.dir, ec);
         if (!ec && space.available < 256ull * 1024 * 1024)
-            throw std::runtime_error(
-                "Output disk has less than 256 MiB free; recording stopped to preserve the file");
+            throw std::runtime_error("Output disk has less than 256 MiB free; recording stopped to preserve the file");
     }
     void report() {
         checkDisk();
@@ -120,9 +119,9 @@ class Session {
     fs::path makeDir(PlayLayer* layer) {
         auto root = outputRoot();
         fs::create_directories(root);
-        auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count();
+        auto stamp =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count();
         for (int i = 0; i < 1000; ++i) {
             auto dir = root / (nameFor(layer) + L"-" + std::to_wstring(stamp) + L"-" + std::to_wstring(i));
             if (fs::create_directory(dir))
@@ -143,13 +142,11 @@ class Session {
             auto size = fs::file_size(pass.video, sizeError);
             auto free = fs::space(pass.dir, spaceError);
             out << "Status: " << (completed ? "complete" : "incomplete") << "\nReason: " << reason
-                << "\nEncoder: " << int(c.codec) << "\nOutput: " << c.width << "x" << c.height << " @ "
-                << c.fps << " fps\nFrames captured: " << frames
-                << "\nFrames submitted to FFmpeg stdin: " << sent << "\nEncoder diagnostic: "
-                << (encoderStarted ? encoder.diagnostic() : "Recording encoder not started")
+                << "\nEncoder: " << int(c.codec) << "\nOutput: " << c.width << "x" << c.height << " @ " << c.fps
+                << " fps\nFrames captured: " << frames << "\nFrames submitted to FFmpeg stdin: " << sent
+                << "\nEncoder diagnostic: " << (encoderStarted ? encoder.diagnostic() : "Recording encoder not started")
                 << "\nCapture mode: " << (shaderSafe ? "Native" : "Offscreen")
-                << "\nWall seconds: " << std::chrono::duration<double>(Clock::now() - started).count()
-                << "\n";
+                << "\nWall seconds: " << std::chrono::duration<double>(Clock::now() - started).count() << "\n";
             if (!sizeError)
                 out << "Video file bytes: " << size << "\n";
             if (!spaceError)
@@ -163,24 +160,21 @@ class Session {
             memoryLine("sampled peak", memoryPeak);
             memoryLine("after cleanup", memoryAfter);
             out << "Estimated capture-owned GPU allocation peak bytes: " << gpuPeak << "\n";
-            out << "Estimated capture-owned GPU allocation after cleanup bytes: "
-                << target.allocatedGpuBytes() << "\n";
+            out << "Estimated capture-owned GPU allocation after cleanup bytes: " << target.allocatedGpuBytes() << "\n";
             out << "Encoder resources released: " << (encoder.resourcesReleased() ? "yes" : "no") << "\n";
             out << "\n";
         } catch (const std::exception& e) {
             log::warn("Showcase: report: {}", e.what());
         }
     }
-    int levelId(PlayLayer* p) {
-        return p->m_level ? p->m_level->m_levelID.value() : 0;
-    }
+    int levelId(PlayLayer* p) { return p->m_level ? p->m_level->m_levelID.value() : 0; }
     std::string fingerprint(PlayLayer* p) {
         if (!p->m_level)
             return {};
         auto* l = p->m_level;
         return std::to_string(levelId(p)) + ":" + std::to_string(l->m_levelRev) + ":" +
-               std::to_string(std::hash<std::string_view>{}(
-                   std::string_view(l->m_levelString.c_str(), l->m_levelString.size())));
+               std::to_string(std::hash<std::string_view> {
+               }(std::string_view(l->m_levelString.c_str(), l->m_levelString.size())));
     }
 
 public:
@@ -188,21 +182,11 @@ public:
         static auto* s = new Session;
         return *s;
     }
-    bool video() const {
-        return state == State::Video;
-    }
-    bool audio() const {
-        return state == State::Audio;
-    }
-    bool armed() const {
-        return state == State::ArmVideo || state == State::ArmAudio;
-    }
-    bool recording() const {
-        return video() || audio();
-    }
-    bool owns(PlayLayer* layer) const {
-        return recording() && active == layer;
-    }
+    bool video() const { return state == State::Video; }
+    bool audio() const { return state == State::Audio; }
+    bool armed() const { return state == State::ArmVideo || state == State::ArmAudio; }
+    bool recording() const { return video() || audio(); }
+    bool owns(PlayLayer* layer) const { return recording() && active == layer; }
     bool tickingVideo() const {
         auto layer = activeRef.lock();
         return !transitionDepth && !layerWaiting &&
@@ -240,11 +224,12 @@ public:
         bool paused = alive && layer->m_isPaused;
         if (paused || transitionDepth || current && running)
             detachedSince = {};
-        else if (detachedSince == Clock::time_point{})
+        else if (detachedSince == Clock::time_point {})
             detachedSince = now;
-        auto presence = layerPresence(alive, current, running, paused, transitionDepth != 0,
-                                      detachedSince != Clock::time_point{} &&
-                                          now - detachedSince >= std::chrono::seconds(2));
+        auto presence = layerPresence(
+            alive, current, running, paused, transitionDepth != 0,
+            detachedSince != Clock::time_point {} && now - detachedSince >= std::chrono::seconds(2)
+        );
         if (presence == LayerPresence::Gone) {
             stop(false, "Level exited (confirmed)");
             return;
@@ -265,12 +250,8 @@ public:
         if (owns(layer) || (armed() && PlayLayer::get() == layer))
             stop(false, "Level quit");
     }
-    bool suppressFocusPause(bool unfocused) const {
-        return ignoreFocusPause(video(), continueUnfocused, unfocused);
-    }
-    float dt(float orig) const {
-        return tickingVideo() ? 1.f / float(c.fps * c.samples()) : orig;
-    }
+    bool suppressFocusPause(bool unfocused) const { return ignoreFocusPause(video(), continueUnfocused, unfocused); }
+    float dt(float orig) const { return tickingVideo() ? 1.f / float(c.fps * c.samples()) : orig; }
     void openOutputFolder() {
         try {
             auto dir = outputRoot();
@@ -285,20 +266,16 @@ public:
         if (!recording() && !armed())
             return;
         stop(false, "Stop capture keybind");
-        geode::Notification::create("Capture stopped. Existing files retained.",
-                                    geode::NotificationIcon::Info, 3.f)
+        geode::Notification::create("Capture stopped. Existing files retained.", geode::NotificationIcon::Info, 3.f)
             ->show();
     }
     bool skipPreview(GJBaseGameLayer* layer) const {
         return tickingVideo() && !shaderSafe && c.skipPreview && active == layer && !offscreenVisit;
     }
     bool nativeVisit(GJBaseGameLayer* layer) const {
-        return tickingVideo() && shaderSafe && readyFrame && !nativeSeen && active == layer &&
-               !offscreenVisit;
+        return tickingVideo() && shaderSafe && readyFrame && !nativeSeen && active == layer && !offscreenVisit;
     }
-    bool hideNativeHud() const {
-        return c.hideHud;
-    }
+    bool hideNativeHud() const { return c.hideHud; }
     void captureNative(GLint source, const GLint* viewport, GLint sourceSamples) {
         nativeSeen = true;
         try {
@@ -364,18 +341,20 @@ public:
                     Process probe;
                     probe.start(exe(), encoderCheckArgs(c), pass.dir / "encoder-check.log", false);
                     if (!probe.finish(15000))
-                        throw std::runtime_error("Encoder preflight failed: " + probe.diagnostic() +
-                                                 "; see encoder-check.log");
+                        throw std::runtime_error(
+                            "Encoder preflight failed: " + probe.diagnostic() + "; see encoder-check.log"
+                        );
                 }
                 target.open(c, shaderSafe);
-                log::info("Showcase: {} capture path, {}x{} output",
-                          shaderSafe ? "native shader-safe" : "offscreen", c.width, c.height);
+                log::info(
+                    "Showcase: {} capture path, {}x{} output", shaderSafe ? "native shader-safe" : "offscreen", c.width,
+                    c.height
+                );
                 encoder.start(exe(), videoArgs(c, pass.video.wstring()), pass.dir / "video.log", true);
                 encoderStarted = true;
                 sampleResources();
             } else {
-                if (!pass.complete || pass.fingerprint != fingerprint(layer) || pass.id != id ||
-                    pass.tail != c.tail) {
+                if (!pass.complete || pass.fingerprint != fingerprint(layer) || pass.id != id || pass.tail != c.tail) {
                     pass = {};
                     pass.dir = makeDir(layer);
                     pass.name = nameFor(layer);
@@ -471,22 +450,22 @@ public:
                 return "No completed matching video and audio pair in this session.";
             if (!manual && !matching(pass.videoSec, pass.audioSec))
                 return "Duration mismatch. Use Merge last to manually align the tracks.";
-            double offset =
-                manual ? double(Mod::get()->getSettingValue<int64_t>("audio-offset-ms")) / 1000. : 0.;
+            double offset = manual ? double(Mod::get()->getSettingValue<int64_t>("audio-offset-ms")) / 1000. : 0.;
             auto ext = pass.lossless ? L".mkv" : L".mp4";
             auto name = pass.name;
             if (manual) {
                 auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                 std::chrono::system_clock::now().time_since_epoch())
+                                 std::chrono::system_clock::now().time_since_epoch()
+                )
                                  .count();
                 name += L"-manual-" + std::to_wstring(stamp);
             }
             auto out = pass.dir / (name + ext);
             Process mux;
             mux.start(
-                exe(),
-                mergeArgs(pass.video.wstring(), pass.audio.wstring(), out.wstring(), pass.lossless, offset),
-                pass.dir / "merge.log", false);
+                exe(), mergeArgs(pass.video.wstring(), pass.audio.wstring(), out.wstring(), pass.lossless, offset),
+                pass.dir / "merge.log", false
+            );
             if (!mux.finish())
                 return "FFmpeg merge failed. Source files retained; inspect merge.log.";
             log::info("Showcase: merged successfully");
@@ -521,8 +500,8 @@ public:
         auto item = line.str();
         for (int i = 4; i > 0; --i)
             m->setSavedValue<std::string>(
-                "history-" + std::to_string(i),
-                m->getSavedValue<std::string>("history-" + std::to_string(i - 1), ""));
+                "history-" + std::to_string(i), m->getSavedValue<std::string>("history-" + std::to_string(i - 1), "")
+            );
         m->setSavedValue<std::string>("history-0", item);
         auto result = m->saveData();
         if (result.isErr())
@@ -582,17 +561,19 @@ public:
                 reason += "; capture was incomplete";
                 notify = true;
             }
-            log::info("Showcase: {} frames captured, {} sent, {} seconds, complete={}, reason={}", captured,
-                      sent, pass.videoSec, pass.complete, reason);
+            log::info(
+                "Showcase: {} frames captured, {} sent, {} seconds, complete={}, reason={}", captured, sent,
+                pass.videoSec, pass.complete, reason
+            );
             memoryAfter = memorySample();
             captureReport(reason, pass.complete, sent);
             if (notify) {
-                geode::Notification::create("Capture failed. See capture-report.txt",
-                                            geode::NotificationIcon::Error, 6.f)
+                geode::Notification::create(
+                    "Capture failed. See capture-report.txt", geode::NotificationIcon::Error, 6.f
+                )
                     ->show();
             } else if (pass.complete) {
-                geode::Notification::create("Video saved successfully", geode::NotificationIcon::Success, 3.f)
-                    ->show();
+                geode::Notification::create("Video saved successfully", geode::NotificationIcon::Success, 3.f)->show();
             }
             if (pass.complete) {
                 try {
@@ -624,4 +605,4 @@ public:
         }
     }
 };
-} // namespace ss
+}  // namespace ss

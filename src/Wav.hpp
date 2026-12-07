@@ -9,9 +9,7 @@ class Wav {
     std::ofstream f;
     uint32_t size = 0;
     int rate = 0;
-    void tag(const char* x) {
-        f.write(x, 4);
-    }
+    void tag(const char* x) { f.write(x, 4); }
     void u16(uint16_t x) {
         char b[2] = {char(x), char(x >> 8)};
         f.write(b, 2);
@@ -61,11 +59,7 @@ public:
         u32(size);
         f.close();
     }
-    double seconds() const {
-        return rate ? double(size) / 8 / rate : 0;
-    }
-    ~Wav() {
-        close();
-    }
+    double seconds() const { return rate ? double(size) / 8 / rate : 0; }
+    ~Wav() { close(); }
 };
-} // namespace ss
+}  // namespace ss

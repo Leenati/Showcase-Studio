@@ -5,19 +5,15 @@
 #include "ui/StudioPopup.hpp"
 
 $on_mod(Loaded) {
-    geode::listenForKeybindSettingPresses(
-        "open-menu", [](const geode::Keybind&, bool down, bool repeat, double) {
-            if (down && !repeat) {
-                ss::openStudio();
-            }
+    geode::listenForKeybindSettingPresses("open-menu", [](const geode::Keybind&, bool down, bool repeat, double) {
+        if (down && !repeat) {
+            ss::openStudio();
         }
-    );
+    });
 
-    geode::listenForKeybindSettingPresses(
-        "stop-capture", [](const geode::Keybind&, bool down, bool repeat, double) {
-            if (down && !repeat) {
-                ss::Session::get().requestStop();
-            }
+    geode::listenForKeybindSettingPresses("stop-capture", [](const geode::Keybind&, bool down, bool repeat, double) {
+        if (down && !repeat) {
+            ss::Session::get().requestStop();
         }
-    );
+    });
 }

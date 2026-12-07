@@ -67,10 +67,11 @@ struct MemorySample {
     bool valid = false;
 };
 inline MemorySample memorySample() {
-    PROCESS_MEMORY_COUNTERS_EX counters{};
+    PROCESS_MEMORY_COUNTERS_EX counters {};
     counters.cb = sizeof(counters);
-    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
-                                 sizeof(counters)))
+    if (!K32GetProcessMemoryInfo(
+            GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)
+        ))
         return {};
     return {uint64_t(counters.WorkingSetSize), uint64_t(counters.PrivateUsage), true};
 }
@@ -108,4 +109,4 @@ inline int outerCaptureW = 0, outerCaptureH = 0;
 inline std::wstring exe() {
     return fs::u8path(Mod::get()->getSettingValue<std::string>("ffmpeg")).wstring();
 }
-} // namespace ss
+}  // namespace ss
