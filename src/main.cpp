@@ -3,6 +3,9 @@
 #include <Geode/ui/Notification.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/cocos.hpp>
+#if SHOWCASE_GEODE6
+#include <asp/fs/std.hpp>
+#endif
 #include <fstream>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/ui/GeodeUI.hpp>
@@ -35,6 +38,28 @@ using namespace geode::prelude;
 namespace fs=std::filesystem;
 using Clock=std::chrono::steady_clock;
 namespace ss {
+// Keep the recorder's Windows filesystem implementation shared between SDKs.
+static fs::path saveDir(){
+#if SHOWCASE_GEODE6
+ return Mod::get()->getSaveDir().toStdPath();
+#else
+ return Mod::get()->getSaveDir();
+#endif
+}
+static bool openFolder(const fs::path& path){
+#if SHOWCASE_GEODE6
+ return geode::utils::file::openFolder(asp::fs::Path::fromStdPath(path));
+#else
+ return geode::utils::file::openFolder(path);
+#endif
+}
+static void unfocus(geode::TextInput* input){
+#if SHOWCASE_GEODE6
+ input->unfocus();
+#else
+ input->defocus();
+#endif
+}
 struct MemorySample {uint64_t working=0,privateBytes=0;bool valid=false;};
 static MemorySample memorySample(){
  PROCESS_MEMORY_COUNTERS_EX counters{};counters.cb=sizeof(counters);
@@ -224,7 +249,7 @@ class Session {
   if(video())line<<" | "<<rate<<" FPS | "<<frames<<" frames"<<(c.samples()>1?" | MB":"");status->setString(line.str().c_str());
  }
  std::wstring nameFor(PlayLayer* layer){try{if(layer&&layer->m_level)return safeLevelName(fs::u8path(layer->m_level->m_levelName.c_str()).wstring());}catch(...){}return L"level-untitled";}
- fs::path outputRoot(){auto root=Mod::get()->getSaveDir()/"captures";auto custom=Mod::get()->getSettingValue<std::string>("output-dir");if(!custom.empty()){auto requested=fs::u8path(custom);root=requested.is_absolute()?requested:Mod::get()->getSaveDir()/requested;}return root;}
+ fs::path outputRoot(){auto root=saveDir()/"captures";auto custom=Mod::get()->getSettingValue<std::string>("output-dir");if(!custom.empty()){auto requested=fs::u8path(custom);root=requested.is_absolute()?requested:saveDir()/requested;}return root;}
  fs::path makeDir(PlayLayer* layer){auto root=outputRoot();fs::create_directories(root);auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();for(int i=0;i<1000;++i){auto dir=root/(nameFor(layer)+L"-"+std::to_wstring(stamp)+L"-"+std::to_wstring(i));if(fs::create_directory(dir))return dir;}throw std::runtime_error("Cannot create capture directory");}
  void fail(const std::exception& e){log::error("Showcase: {}",e.what());stop(false,e.what(),true);}
  void captureReport(const std::string& reason,bool completed,uint64_t sent){
@@ -275,7 +300,7 @@ public:
  void quitLayer(PlayLayer* layer){if(owns(layer)||(armed()&&PlayLayer::get()==layer))stop(false,"Level quit");}
  bool suppressFocusPause(bool unfocused)const{return ignoreFocusPause(video(),continueUnfocused,unfocused);}
  float dt(float orig)const{return tickingVideo()?1.f/float(c.fps*c.samples()):orig;}
- void openOutputFolder(){try{auto dir=outputRoot();fs::create_directories(dir);if(!geode::utils::file::openFolder(dir))throw std::runtime_error("Could not open output folder");}catch(const std::exception& e){FLAlertLayer::create("Showcase Studio",e.what(),"OK")->show();}}
+ void openOutputFolder(){try{auto dir=outputRoot();fs::create_directories(dir);if(!openFolder(dir))throw std::runtime_error("Could not open output folder");}catch(const std::exception& e){FLAlertLayer::create("Showcase Studio",e.what(),"OK")->show();}}
  void requestStop(){if(!recording()&&!armed())return;stop(false,"Stop capture keybind");geode::Notification::create("Capture stopped. Existing files retained.",geode::NotificationIcon::Info,3.f)->show();}
  bool skipPreview(GJBaseGameLayer* layer)const{return tickingVideo()&&!shaderSafe&&c.skipPreview&&active==layer&&!offscreenVisit;}
  bool nativeVisit(GJBaseGameLayer* layer)const{return tickingVideo()&&shaderSafe&&readyFrame&&!nativeSeen&&active==layer&&!offscreenVisit;}
@@ -406,7 +431,7 @@ class StudioPopup : public geode::Popup {
   page=next;
   for(size_t i=0;i<pages.size();++i)for(auto* node:pages[i])node->setVisible(int(i)==page);
   for(auto& control:controls)if(control.item)control.item->setEnabled(control.item->isVisible());
-  for(size_t i=0;i<inputs.size();++i){if(inputPages[i]!=page)inputs[i]->defocus();inputs[i]->setEnabled(inputPages[i]==page);}
+  for(size_t i=0;i<inputs.size();++i){if(inputPages[i]!=page)unfocus(inputs[i]);inputs[i]->setEnabled(inputPages[i]==page);}
   for(int i=0;i<3;++i){auto& tab=controls[30+i];tab.fill->setColor(i==page?ccColor3B{44,100,124}:ccColor3B{35,48,66});tab.text->setColor(i==page?ccColor3B{190,247,255}:ccColor3B{181,194,210});}
  }
  void refresh(){
@@ -589,7 +614,7 @@ class $modify(SSDirector,CCDirector){
 };
 class $modify(SSPause,PauseLayer){
  void customSetup(){
-  PauseLayer::customSetup();auto* menu=CCMenu::create();auto size=CCDirector::sharedDirector()->getWinSize();menu->setPosition({size.width/2,36});menu->setID("showcase-controls");
+  PauseLayer::customSetup();auto* menu=CCMenu::create();auto size=CCDirector::sharedDirector()->getWinSize();menu->setPosition({size.width/2,36});menu->setID("showcase-controls"_spr);
   auto add=[&](const char* title,SEL_MenuHandler callback,float x){auto* label=CCLabelBMFont::create(title,"bigFont.fnt");label->setScale(.42f);auto* btn=CCMenuItemSpriteExtra::create(label,this,callback);btn->setPosition({x,0});menu->addChild(btn);};
   add("Showcase Studio",menu_selector(SSPause::onStudio),0);addChild(menu,100);
  }
