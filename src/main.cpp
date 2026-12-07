@@ -41,7 +41,9 @@ namespace ss {
 // Keep the recorder's Windows filesystem implementation shared between SDKs.
 static fs::path saveDir(){
 #if SHOWCASE_GEODE6
- return Mod::get()->getSaveDir().toStdPath();
+ auto path = Mod::get()->getSaveDir().toStdPath();
+ if (path.isErr()) throw std::runtime_error("Cannot convert Geode save directory to a Windows path");
+ return std::move(path).unwrap();
 #else
  return Mod::get()->getSaveDir();
 #endif
