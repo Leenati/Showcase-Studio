@@ -7,6 +7,35 @@
 #include <mutex>
 #include <thread>
 namespace ss {
+// Resolve relative paths against the game executable, never the current working directory.
+static std::filesystem::path gameDirectory(){
+ std::wstring buffer(32768,L'\0');
+ DWORD n=GetModuleFileNameW(nullptr,buffer.data(),static_cast<DWORD>(buffer.size()));
+ if(!n||n>=buffer.size())throw std::runtime_error("Cannot locate GeometryDash.exe");
+ buffer.resize(n);return std::filesystem::path(buffer).parent_path();
+}
+static std::wstring resolveFFmpeg(const std::wstring& configured){
+ namespace fs=std::filesystem;
+ auto requested=fs::path(configured.empty()||configured==L"auto"?L"ffmpeg.exe":configured);
+ auto game=gameDirectory();
+ auto local=requested.is_absolute()?requested:game/requested;
+ std::error_code ec;
+ if(fs::is_regular_file(local,ec))return local.wstring();
+ // Explicit directory paths should fail clearly rather than silently use another encoder.
+ if(requested.has_parent_path()||requested.has_root_path())
+  throw std::runtime_error("Configured FFmpeg executable not found; check mod settings");
+ DWORD count=GetEnvironmentVariableW(L"PATH",nullptr,0);
+ if(count){
+  std::wstring path(count,L'\0');
+  DWORD length=GetEnvironmentVariableW(L"PATH",path.data(),count);
+  if(length&&length<count){
+   std::wstring found(32768,L'\0');
+   DWORD n=SearchPathW(path.c_str(),requested.c_str(),nullptr,static_cast<DWORD>(found.size()),found.data(),nullptr);
+   if(n&&n<found.size()){found.resize(n);return found;}
+  }
+ }
+ throw std::runtime_error("FFmpeg not found: put ffmpeg.exe beside GeometryDash.exe, add it to PATH, or set its full path in mod settings");
+}
 struct Process::Impl {
  HANDLE proc=nullptr, input=nullptr;
  std::thread worker;std::mutex mutex;std::condition_variable cv;
@@ -16,6 +45,7 @@ struct Process::Impl {
 Process::Process():p(std::make_unique<Impl>()){}
 Process::~Process(){abort();}
 void Process::start(const std::wstring& exe,const Args& args,const std::filesystem::path& log,bool pipe){
+ const auto executable=resolveFFmpeg(exe);
  abort();p=std::make_unique<Impl>();
  SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE rd=nullptr,wr=nullptr;
  if(pipe && !CreatePipe(&rd,&wr,&sa,0))throw std::runtime_error("CreatePipe failed");
@@ -24,10 +54,10 @@ void Process::start(const std::wstring& exe,const Args& args,const std::filesyst
  HANDLE nul=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);
  if(lf==INVALID_HANDLE_VALUE||nul==INVALID_HANDLE_VALUE){if(rd)CloseHandle(rd);if(wr)CloseHandle(wr);if(lf!=INVALID_HANDLE_VALUE)CloseHandle(lf);if(nul!=INVALID_HANDLE_VALUE)CloseHandle(nul);throw std::runtime_error("Cannot create encoder log");}
  STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=pipe?rd:nul;si.hStdOutput=lf;si.hStdError=lf;
- PROCESS_INFORMATION pi{};std::wstring cmd=quote(exe);for(auto& x:args)cmd+=L" "+quote(x);
- BOOL ok=CreateProcessW(nullptr,cmd.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi);
+ PROCESS_INFORMATION pi{};std::wstring cmd=quote(executable);for(auto& x:args)cmd+=L" "+quote(x);
+ BOOL ok=CreateProcessW(executable.c_str(),cmd.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi);
  if(rd)CloseHandle(rd);CloseHandle(lf);CloseHandle(nul);
- if(!ok){if(wr)CloseHandle(wr);throw std::runtime_error("Cannot launch FFmpeg; set absolute exe path in settings");}
+ if(!ok){if(wr)CloseHandle(wr);throw std::runtime_error("Cannot launch FFmpeg; verify the executable and its dependencies");}
  CloseHandle(pi.hThread);p->proc=pi.hProcess;p->input=wr;
  if(pipe){auto* s=p.get();s->worker=std::thread([s]{
   for(;;){std::vector<unsigned char> frame;{std::unique_lock lock(s->mutex);s->cv.wait(lock,[&]{return s->closing||!s->q.empty();});if(s->q.empty())break;frame=std::move(s->q.front());s->q.pop_front();s->cv.notify_all();}
