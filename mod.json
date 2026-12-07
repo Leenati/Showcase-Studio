@@ -5,7 +5,7 @@
   },
   "id": "showcase.studio",
   "name": "Showcase Studio",
-  "version": "v0.4.3",
+  "version": "v0.5.0",
   "developer": "Showcase Studio",
   "description": "Experimental internal showcase recorder for externally played macros. Video and audio passes.",
   "settings": {
@@ -222,6 +222,28 @@
       "default": true,
       "requires-restart": false,
       "description": "Capture the original game-layer framebuffer before overlays. Output is scaled from the game resolution; SSAA and skip preview are inactive. Disable for experimental offscreen rendering."
+    },
+    "continue-unfocused": {
+      "name": "Continue video capture when unfocused",
+      "type": "bool",
+      "default": true,
+      "requires-restart": false,
+      "description": "Suppress focus-loss auto-pause during video capture. Manual pause still works; minimizing a native framebuffer is not guaranteed."
+    },
+    "encoder-preflight": {
+      "name": "Check FFmpeg encoder before recording",
+      "type": "bool",
+      "default": true,
+      "requires-restart": false,
+      "description": "Encode one synthetic frame at the selected resolution before a video pass."
+    },
+    "stop-capture": {
+      "name": "Stop Showcase Studio capture",
+      "type": "keybind",
+      "category": "universal",
+      "default": "F9",
+      "allow-in-text-inputs": false,
+      "requires-restart": false
     }
   }
 }
