@@ -93,3 +93,6 @@
 
 См. [документацию архитектуры и сборки](docs/architecture.md).
 
+## Лицензия
+
+[MIT](LICENSE) · Copyright © 2026 Leenati.

@@ -93,3 +93,6 @@ For recording or encoder errors, attach `capture-report.txt` and the relevant FF
 
 See [architecture and build notes](docs/architecture.md).
 
+## License
+
+[MIT](LICENSE) · Copyright © 2026 Leenati.
