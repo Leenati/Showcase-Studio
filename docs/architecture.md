@@ -32,3 +32,20 @@ A video or audio pass is armed from the UI; the next level reset starts capture.
 - Run both build targets and test in-game capture before publishing a release.
 
 The refactor separates major subsystems without replacing the existing rendering engine. Some internal classes remain header-defined to minimize behavioral changes during the SDK port. Future changes can move those method bodies into separate translation units as needed.
+
+## Building from source
+
+Use Geode SDK v5.10.1 for GD 2.2081 or v6.1.0 for GD 2.2091 on Windows x64. Set the GEODE_SDK environment variable to the SDK directory. Set the matching `geode` and `gd.win` values in mod.json before configuring.
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Release
+```
+
+Portable logic tests (and subprocess tests on Windows):
+
+```powershell
+cmake -S . -B core-build -DSHOWCASE_CORE_ONLY=ON
+cmake --build core-build --config Release
+ctest --test-dir core-build -C Release --output-on-failure
+```
