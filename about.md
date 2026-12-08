@@ -11,7 +11,7 @@ Record Geometry Dash showcases in high quality with your existing macros or repl
 
 Install FFmpeg separately. Put ffmpeg.exe next to GeometryDash.exe, add it to PATH, or choose its path in the mod settings. No encoder is downloaded or installed by the mod.
 
-Open a level and press F8. Choose a preset, arm video, and restart the level with your macro ready. Complete the level, then arm audio and repeat the same macro at normal speed. F9 stops a capture. Use Tools to open the output folder.
+Open a level and press F8. Choose a preset, choose Record video, and restart the level with your macro ready. Complete the level, then choose Record audio and repeat the same macro at normal speed. F9 stops a capture. Use Tools to open the output folder.
 
 This mod is a recorder, not a replay bot. Use it for showcases, not to misrepresent macro-assisted completions as legitimate gameplay.
 

@@ -39,14 +39,14 @@ The mod works with existing macros and replays, such as those from Mega Hack. Vi
 ### Record video
 
 1. Open the **Video** tab and choose a quick preset or set your own resolution, FPS, and encoder. For a first recording, use **1080p60**, H.264 NVENC if supported, **Offscreen**, SSAA 1x, and motion blur off.
-2. Select **Arm video**. Prepare your macro and restart the level from the beginning. Recording starts on the reset.
+2. Select **Record video**. Prepare your macro and restart the level from the beginning. Recording starts on the reset.
 3. Complete the level using the macro. After completing the level, the mod records a few extra seconds according to the Tail setting. You can pause with Esc and resume video capture; F9 stops the session and retains the partial file.
 4. With **Continue video capture when unfocused** enabled, Alt+Tab does not automatically end the video pass. Minimized-window capture is not guaranteed.
 
 ### Record audio
 
 1. Use the same level, macro and Tail setting. Turn off speedhack — audio needs to be recorded at normal gameplay speed.
-2. Choose **Arm audio** (or enable **Auto arm audio** before the video pass) and restart the same level from the beginning.
+2. Choose **Record audio** (or enable **Auto audio** before the video pass) and restart the same level from the beginning.
 3. Complete the level again without pausing. The mod records stereo FMOD mixer audio into a WAV file.
 4. With **Auto merge** enabled, matching completed passes are combined without re-encoding the video. Otherwise use **Tools → Merge last**; adjust **Manual merge audio offset** in advanced settings if necessary. A positive offset delays audio.
 
@@ -66,10 +66,12 @@ The three tabs separate output settings, capture behavior, and utilities.
 
 ## Rendering settings
 
+**Hide preview:** Offscreen mode can draw the level twice (once for the screen, once for video). This option skips the live level draw to improve performance. The macro keeps running, and video quality is unchanged. Disable it if shaders or other mods have issues. No effect in Shader safe mode.
+
 | Option | Details |
 | --- | --- |
 | Offscreen | Real rendering at the configured output resolution; supports SSAA 1x, 1.5x and 2x. |
-| Shader safe | Captures the native game framebuffer and scales to the output resolution. SSAA and skip preview are inactive. |
+| Shader safe | Captures the native game framebuffer and scales to the output resolution. SSAA and hide preview are inactive. |
 | Sync readback | Synchronous framebuffer readback, the compatibility option. |
 | PBO readback | Asynchronous triple buffering; automatically disabled during active multi-sample motion blur. |
 | Motion blur | 2x, 4x, 8x or 16x temporal samples with configurable shutter. Experimental; verify macro synchronization. |

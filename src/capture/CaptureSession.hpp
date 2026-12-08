@@ -293,7 +293,7 @@ public:
         if (recording())
             stop(false);
         state = a ? State::ArmAudio : State::ArmVideo;
-        log::info("Showcase: {} armed; restart level", a ? "audio" : "video");
+        log::info("Showcase: {} recording ready; restart the level", a ? "audio" : "video");
     }
     void begin(PlayLayer* layer) {
         if (recording()) {
@@ -588,7 +588,7 @@ public:
                 }
                 if (Mod::get()->getSettingValue<bool>("auto-arm-audio")) {
                     state = State::ArmAudio;
-                    log::info("Showcase: audio armed; restart the same macro at normal speed");
+                    log::info("Showcase: audio recording ready; restart the same macro at normal speed");
                 }
             }
         }

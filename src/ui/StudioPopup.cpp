@@ -354,8 +354,8 @@ class StudioPopup : public geode::Popup {
             onClose(nullptr);
             FLAlertLayer::create(
                 "Showcase Studio",
-                tag == 8 ? "Video armed. Restart the level with your macro ready."
-                         : "Audio armed. Disable speedhack and restart the same level.",
+                tag == 8 ? "<cg>Video recording is ready!</c>\n\nRestart the level with your macro ready. Recording starts on the next attempt. <cy>F9</c> stops recording."
+                         : "<cg>Audio recording is ready!</c>\n\nTurn off speedhack and restart the same level with the same macro. Play at normal speed without pausing.",
                 "OK"
             )
                 ->show();
@@ -467,7 +467,7 @@ class StudioPopup : public geode::Popup {
         label("CAPTURE OPTIONS", 25, 209, .25f, Capture, true, {140, 202, 223});
         label("AUDIO / MOTION", 211, 209, .25f, Capture, true, {140, 202, 223});
         const char* leftLabels[] = {"Gameplay HUD",  "Audio graphics", "Auto merge",
-                                    "Show progress", "Skip preview",   "Auto arm audio"};
+                                    "Show progress", "Hide preview",   "Auto audio"};
         int leftTags[] = {4, 5, 6, 22, 23, 24};
         for (int i = 0; i < 6; ++i) {
             float y = 188 - i * 23;
@@ -496,9 +496,9 @@ class StudioPopup : public geode::Popup {
         button("Advanced / paths", 12, 293, 70, 160, 23, Tools);
         rect(15, 44, 370, 1, {65, 89, 113, 255});
         button("Apply", 7, 51, 26, 70, 27, Always, {47, 66, 85, 255});
-        button("Arm video", 8, 144, 26, 108, 27, Always, {25, 102, 77, 255}, .38f);
-        button("Arm audio", 9, 261, 26, 108, 27, Always, {31, 81, 120, 255}, .38f);
-        button(Session::get().armed() ? "Disarm" : "Close", 10, 350, 26, 67, 27, Always, {73, 53, 67, 255});
+        button("Record video", 8, 144, 26, 108, 27, Always, {25, 102, 77, 255}, .38f);
+        button("Record audio", 9, 261, 26, 108, 27, Always, {31, 81, 120, 255}, .38f);
+        button(Session::get().armed() ? "Cancel" : "Close", 10, 350, 26, 67, 27, Always, {73, 53, 67, 255});
         autoArm = Mod::get()->getSettingValue<bool>("auto-arm-audio");
         shaderSafe = Mod::get()->getSettingValue<bool>("shader-safe");
         try {
