@@ -41,6 +41,11 @@ public:
         u16(32);
         tag("data");
         u32(0);
+        f.flush();
+        if (!f) {
+            f.close();
+            throw std::runtime_error("Cannot write WAV header");
+        }
     }
     void write(const float* x, size_t n) {
         if (n > (0xffffff00u - size) / 4)
@@ -58,8 +63,16 @@ public:
         f.seekp(40);
         u32(size);
         f.close();
+        if (!f)
+            throw std::runtime_error("Cannot finalize WAV file");
     }
     double seconds() const { return rate ? double(size) / 8 / rate : 0; }
-    ~Wav() { close(); }
+    ~Wav() {
+        // Explicit close reports errors; destruction must not throw during cleanup.
+        try {
+            close();
+        } catch (...) {
+        }
+    }
 };
 }  // namespace ss

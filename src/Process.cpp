@@ -70,54 +70,86 @@ void Process::start(const std::wstring& exe, const Args& args, const std::filesy
     const auto executable = resolveFFmpeg(exe);
     if (pipe)
         p->freeFrames.reserve(3);
-    SECURITY_ATTRIBUTES sa {sizeof(sa), nullptr, TRUE};
-    HANDLE rd = nullptr, wr = nullptr;
-    if (pipe && !CreatePipe(&rd, &wr, &sa, 0))
-        throw std::runtime_error("CreatePipe failed");
-    if (wr && !SetHandleInformation(wr, HANDLE_FLAG_INHERIT, 0)) {
-        CloseHandle(rd);
-        CloseHandle(wr);
-        throw std::runtime_error("Pipe flags failed");
-    }
-    HANDLE lf =
-        CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-    if (lf == INVALID_HANDLE_VALUE || nul == INVALID_HANDLE_VALUE) {
-        if (rd)
-            CloseHandle(rd);
-        if (wr)
-            CloseHandle(wr);
-        if (lf != INVALID_HANDLE_VALUE)
-            CloseHandle(lf);
-        if (nul != INVALID_HANDLE_VALUE)
-            CloseHandle(nul);
-        throw std::runtime_error("Cannot create encoder log");
-    }
-    STARTUPINFOW si {};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = pipe ? rd : nul;
-    si.hStdOutput = lf;
-    si.hStdError = lf;
-    PROCESS_INFORMATION pi {};
     std::wstring cmd = quote(executable);
-    for (auto& x : args)
-        cmd += L" " + quote(x);
-    BOOL ok = CreateProcessW(
-        executable.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi
-    );
-    if (rd)
-        CloseHandle(rd);
-    CloseHandle(lf);
-    CloseHandle(nul);
-    if (!ok) {
-        if (wr)
-            CloseHandle(wr);
-        throw std::runtime_error("Cannot launch FFmpeg; verify the executable and its dependencies");
+    for (const auto& arg : args)
+        cmd += L" " + quote(arg);
+
+    // A modded game can own many inheritable handles. FFmpeg only needs its stdin and log.
+    struct StartupAttributes {
+        std::vector<unsigned char> storage;
+        LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+
+        StartupAttributes() {
+            SIZE_T bytes = 0;
+            InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+            if (!bytes)
+                throw std::runtime_error("Cannot size process attributes");
+            storage.resize(bytes);
+            auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+            if (!InitializeProcThreadAttributeList(attributes, 1, 0, &bytes))
+                throw std::runtime_error("Cannot initialize process attributes");
+            list = attributes;
+        }
+
+        ~StartupAttributes() { DeleteProcThreadAttributeList(list); }
+    } attributes;
+
+    struct Handle {
+        HANDLE value = nullptr;
+        ~Handle() {
+            if (value && value != INVALID_HANDLE_VALUE)
+                CloseHandle(value);
+        }
+        HANDLE release() {
+            auto result = value;
+            value = nullptr;
+            return result;
+        }
+    };
+
+    {
+        SECURITY_ATTRIBUTES sa {sizeof(sa), nullptr, TRUE};
+        Handle readPipe, writePipe;
+        if (pipe && !CreatePipe(&readPipe.value, &writePipe.value, &sa, 0))
+            throw std::runtime_error("CreatePipe failed");
+        if (pipe && !SetHandleInformation(writePipe.value, HANDLE_FLAG_INHERIT, 0))
+            throw std::runtime_error("Pipe flags failed");
+
+        Handle logFile {
+            CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)
+        };
+        Handle nullInput;
+        if (!pipe)
+            nullInput.value = CreateFileW(
+                L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr
+            );
+        if (logFile.value == INVALID_HANDLE_VALUE || (!pipe && nullInput.value == INVALID_HANDLE_VALUE))
+            throw std::runtime_error("Cannot create encoder log or input");
+
+        STARTUPINFOEXW si {};
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = pipe ? readPipe.value : nullInput.value;
+        si.StartupInfo.hStdOutput = logFile.value;
+        si.StartupInfo.hStdError = logFile.value;
+        si.lpAttributeList = attributes.list;
+        HANDLE inherited[] = {si.StartupInfo.hStdInput, logFile.value};
+        if (!UpdateProcThreadAttribute(
+                attributes.list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), nullptr, nullptr
+            ))
+            throw std::runtime_error("Cannot restrict encoder handle inheritance");
+
+        PROCESS_INFORMATION pi {};
+        if (!CreateProcessW(
+                executable.c_str(), cmd.data(), nullptr, nullptr, TRUE,
+                CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi
+            ))
+            throw std::runtime_error("Cannot launch FFmpeg; verify the executable and its dependencies");
+
+        CloseHandle(pi.hThread);
+        p->proc = pi.hProcess;
+        p->input = writePipe.release();
     }
-    CloseHandle(pi.hThread);
-    p->proc = pi.hProcess;
-    p->input = wr;
     if (pipe) {
         auto* s = p.get();
         try {

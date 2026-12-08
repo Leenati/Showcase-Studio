@@ -118,7 +118,11 @@ public:
         try {
             drain();
         } catch (...) {
-            wav.close();
+            // Preserve the original capture error even if finalizing the partial WAV also fails.
+            try {
+                wav.close();
+            } catch (...) {
+            }
             throw;
         }
         wav.close();
