@@ -20,7 +20,8 @@ The mod works with existing macros and replays, such as those from Mega Hack. Vi
 
 ## Requirements
 
-- Windows x64, Geometry Dash **2.2081**, Geode **5.10.1**.
+- Windows x64.
+- Geometry Dash **2.2081** with Geode **5.10.1**, or **2.2091** with Geode **6.1.0**.
 - FFmpeg with the encoder you intend to use. NVIDIA hardware and compatible drivers are required for NVENC; software H.264 and FFV1 are available without NVENC.
 - Enough disk space for the output, particularly for lossless video.
 - A macro or replay tool so you can play the same level twice in the same way.
@@ -29,7 +30,7 @@ The mod works with existing macros and replays, such as those from Mega Hack. Vi
 
 > If you used a test build with the ID `showcase.studio`, remove the old mod before installing `leenati.showcase-studio`. Settings and history do not migrate automatically. Old recordings remain in the previous mod data folder; back them up before clearing old data.
 
-1. Download the `.geode` file from the [latest stable release](https://github.com/Leenati/Showcase-Studio/releases).
+1. Download the `.geode` file for your game version from the [latest stable release](https://github.com/Leenati/Showcase-Studio/releases). Choose the file with `gd2.2081` or `gd2.2091` in its name.
 2. Install it through Geode, or place it in the game's `geode/mods` directory and restart the game.
 3. Download a Windows FFmpeg build from the [official FFmpeg download page](https://ffmpeg.org/download.html#build-windows). Extract it and place `ffmpeg.exe` next to `GeometryDash.exe`, add its directory to PATH, or specify the full executable path in **Tools → Advanced / paths**.
 4. Open a level, then press **F8** or open **Showcase Studio** in the pause menu. Keybinds can be changed through Geode.
@@ -41,14 +42,14 @@ The mod works with existing macros and replays, such as those from Mega Hack. Vi
 1. Open the **Video** tab and choose a quick preset or set your own resolution, FPS, and encoder. For a first recording, use **1080p60**, H.264 NVENC if supported, **Offscreen**, SSAA 1x, and motion blur off.
 2. Select **Record video**. Prepare your macro and restart the level from the beginning. Recording starts on the reset.
 3. Complete the level using the macro. After completing the level, the mod records a few extra seconds according to the Tail setting. You can pause with Esc and resume video capture; F9 stops the session and retains the partial file.
-4. With **Continue video capture when unfocused** enabled, Alt+Tab does not automatically end the video pass. Minimized-window capture is not guaranteed.
+4. With **Keep recording when unfocused** enabled, Alt+Tab does not automatically end the video pass. Minimized-window capture is not guaranteed.
 
 ### Record audio
 
 1. Use the same level, macro and Tail setting. Turn off speedhack — audio needs to be recorded at normal gameplay speed.
 2. Choose **Record audio** (or enable **Auto audio** before the video pass) and restart the same level from the beginning.
 3. Complete the level again without pausing. The mod records stereo FMOD mixer audio into a WAV file.
-4. With **Auto merge** enabled, matching completed passes are combined without re-encoding the video. Otherwise use **Tools → Merge last**; adjust **Manual merge audio offset** in advanced settings if necessary. A positive offset delays audio.
+4. With **Auto merge** enabled, matching completed passes are combined without re-encoding the video. Otherwise use **Tools → Merge last**; adjust **Audio offset (ms)** in advanced settings if necessary. A positive offset delays audio.
 
 Keep the game open until you've recorded both video and audio. The mod cannot restore the previous session after a game restart. An interrupted or mismatched pass is not automatically merged.
 
@@ -62,7 +63,19 @@ The three tabs separate output settings, capture behavior, and utilities.
 | Capture | HUD, audio graphics, auto merge, progress, end tail, motion blur, shutter, audio levels |
 | Tools | Three user preset slots, history, merge last, output folder, keybinds, advanced settings |
 
-<!-- Screenshots: add docs/screenshots/video.png, capture.png, tools.png and recording.png after the final UI is verified. -->
+### Recording menu
+
+![Video tab — video quality settings](docs/screenshots/video.png)
+
+![Capture tab — capture and audio settings](docs/screenshots/capture.png)
+
+![Tools tab — presets and utilities](docs/screenshots/tools.png)
+
+Open the menu with F8 or the [button in the pause menu](docs/screenshots/pause.png). More options are available in [Geode settings](docs/screenshots/advanced.png).
+
+### Mod compatibility
+
+Version 0.5.0 was tested by the maintainer on GD 2.2091 / Geode 6.1.0 with Mega Hack 9.2.3, Click Between Frames 1.5.2, Jukebox 3.9.1 and other enabled mods. This is a test of one configuration, not a guarantee of compatibility with each mod or all its settings. If capture fails, try disabling other mods and recording again.
 
 ## Rendering settings
 
@@ -105,7 +118,7 @@ If you see distorted shaders, try Shader safe, or use Sync readback if PBO cause
 
 ## Building from source
 
-Use the Geode SDK v5.10.1 for GD 2.2081 on Windows x64. Set `GEODE_SDK` to the SDK directory.
+Use Geode SDK v5.10.1 (GD 2.2081) or v6.1.0 (GD 2.2091) on Windows x64. Set `GEODE_SDK` to the SDK directory. For the second target, set `geode` to `6.1.0` and `gd.win` to `2.2091` in `mod.json` before building. GitHub Actions prepares the manifest automatically.
 
 ```powershell
 cmake -S . -B build
