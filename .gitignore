@@ -1,10 +1,35 @@
+# Build output and local tools
 build*/
+core-build*/
 .geode/
+.vs/
+.idea/
+.vscode/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+*.user
+*.suo
+*.obj
+*.pdb
+*.dll
+*.exe
 *.geode
+
+# Local recordings and diagnostics
+captures/
 *.wav
 *.mp4
 *.mkv
 *.log
-.vs/
+capture-report.txt
 TEST-RESULTS.md
-README.md
+
+# Local credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12

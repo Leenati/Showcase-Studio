@@ -1,0 +1,35 @@
+name: Bug report / Ошибка
+description: Report a recording or compatibility problem
+title: "[Bug] "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Showcase Studio version / Версия мода
+      placeholder: v0.5.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Game and Geode versions / Версии игры и Geode
+      placeholder: GD 2.2091, Geode 6.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and reproduction steps / Описание и шаги воспроизведения
+      description: Include expected and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Recording settings and other mods / Настройки записи и другие моды
+      description: Resolution, FPS, encoder, capture mode, GPU, and relevant enabled mods.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Логи
+      description: Attach relevant capture-report.txt and FFmpeg logs. Remove credentials, private paths and personal information before posting.

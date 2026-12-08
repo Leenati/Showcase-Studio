@@ -1,3 +1,5 @@
+<img src="logo.png" width="96" align="right" alt="Showcase Studio logo">
+
 # Showcase Studio
 
 [English](README.md) · [Русский](README.ru.md)
@@ -6,7 +8,7 @@
 
 Record levels at your chosen resolution and frame rate, even if your PC cannot maintain that FPS in real time. Use your existing macro or replay to record video and audio, then combine them into one file.
 
-[Download](https://github.com/Leenati/Showcase-Studio/releases) · [Report an issue](https://github.com/Leenati/Showcase-Studio/issues)
+[Download](https://github.com/Leenati/Showcase-Studio/releases/latest) · [Report an issue](https://github.com/Leenati/Showcase-Studio/issues)
 
 ## Features
 

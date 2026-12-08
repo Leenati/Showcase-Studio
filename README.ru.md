@@ -1,3 +1,5 @@
+<img src="logo.png" width="96" align="right" alt="Showcase Studio logo">
+
 # Showcase Studio
 
 [English](README.md) · [Русский](README.ru.md)
@@ -6,7 +8,7 @@
 
 Записывайте уровни в нужном разрешении и с нужной частотой кадров, даже если компьютер не выдаёт такой FPS в реальном времени. Используйте готовый макрос или реплей для записи видео и звука, которые затем объединяются в один файл.
 
-[Скачать](https://github.com/Leenati/Showcase-Studio/releases) · [Сообщить об ошибке](https://github.com/Leenati/Showcase-Studio/issues)
+[Скачать](https://github.com/Leenati/Showcase-Studio/releases/latest) · [Сообщить об ошибке](https://github.com/Leenati/Showcase-Studio/issues)
 
 ## Возможности
 
