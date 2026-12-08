@@ -3,92 +3,102 @@
   "gd": {
     "win": "2.2081"
   },
-  "id": "showcase.studio",
+  "id": "leenati.showcase-studio",
   "name": "Showcase Studio",
   "version": "v0.5.0",
-  "developer": "Showcase Studio",
-  "description": "Experimental internal showcase recorder for externally played macros. Video and audio passes.",
+  "developer": "Leenati",
+  "description": "Offline showcase recorder with configurable video rendering, separate audio capture, and FFmpeg merging.",
   "settings": {
     "preset": {
-      "name": "Preset (0=1080p60, 1=4K60, 2=4K120, 3=custom)",
+      "name": "Video preset",
       "type": "int",
       "default": 2,
       "min": 0,
       "max": 3,
       "requires-restart": false,
-      "description": "Presets override custom values. Select Custom (3) or use the Showcase Studio menu to apply custom values."
+      "description": "<cf>Choose a ready-made video configuration.</c>\n\n- **0:** 1080p60\n- **1:** 4K60\n- **2:** 4K120\n- **3:** Custom\n\n<cy>Tip:</c> Press F8 for quick presets, including 1440p60. Select Custom to edit individual values here."
     },
     "width": {
-      "name": "Custom width",
+      "name": "Video width (px)",
       "type": "int",
       "default": 3840,
       "min": 640,
       "max": 7680,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "How wide should the finished video be?\n\n**Examples:** 1920 (1080p), 2560 (1440p), 3840 (4K).\n\n<cy>Use an even number.</c> Higher resolutions need more GPU memory. Custom preset required."
     },
     "height": {
-      "name": "Custom height",
+      "name": "Video height (px)",
       "type": "int",
       "default": 2160,
       "min": 360,
       "max": 4320,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Choose the height of your video: 1080, 1440 or 2160 for 4K.\n\n<cy>Use an even number.</c> Match the width to keep the desired aspect ratio. Custom preset required."
     },
     "fps": {
-      "name": "Custom FPS",
+      "name": "Video frame rate (FPS)",
       "type": "int",
       "default": 120,
       "min": 30,
       "max": 240,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Choose how smooth your video should look.\n\n- <cg>60 FPS:</c> a good everyday choice.\n- <cf>120–240 FPS:</c> smoother motion, but more work to render and encode.\n\nCustom preset required."
     },
     "encoder": {
-      "name": "Custom encoder (0=HEVC NVENC, 1=H264 NVENC, 2=x264, 3=FFV1, 4=HEVC 10-bit)",
+      "name": "Video encoder",
       "type": "int",
       "default": 0,
       "min": 0,
       "max": 4,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Choose how the video is compressed.\n\n- **0:** HEVC NVENC (NVIDIA)\n- **1:** H.264 NVENC (NVIDIA)\n- **2:** Software H.264 (CPU)\n- **3:** FFV1 lossless (MKV)\n- **4:** HEVC NVENC 10-bit\n\n<cg>H.264 NVENC</c> is a good starting point on compatible NVIDIA GPUs. <cy>Lossless files can be very large.</c> Custom preset required."
     },
     "quality": {
-      "name": "Custom CQ / CRF",
+      "name": "Video quality (CQ / CRF)",
       "type": "int",
       "default": 15,
       "min": 0,
       "max": 35,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "<cg>Lower = better quality</c> and usually larger files. Try 17–21 to start.\n\nUsed when bitrate is 0. Ignored by FFV1 lossless. Custom preset required."
     },
     "tail": {
-      "name": "End tail (seconds)",
+      "name": "End delay (seconds)",
       "type": "int",
       "default": 5,
       "min": 0,
       "max": 10,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Keep recording for a few seconds after completing the level so the ending is not cut off.\n\n<cy>Use the same value for video and audio.</c>"
     },
     "hide-hud": {
-      "name": "Hide gameplay HUD (may hide UI triggers)",
+      "name": "Hide gameplay HUD",
       "type": "bool",
       "default": false,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Hide the gameplay interface for a cleaner showcase.\n\n<cy>Note:</c> Level effects that use UI triggers may also be hidden. Leave this off if the level relies on them."
     },
     "hide-audio-graphics": {
-      "name": "Hide PlayLayer during audio pass",
+      "name": "Hide graphics during audio recording",
       "type": "bool",
       "default": true,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Hide the level visuals while recording sound to reduce rendering work.\n\n<cg>Audio is still captured.</c> The level must play at normal speed."
     },
     "auto-merge": {
-      "name": "Merge completed matching passes automatically",
+      "name": "Automatically merge video and audio",
       "type": "bool",
       "default": true,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Combine matching, completed video and audio recordings into one file.\n\n<cg>Original files are kept.</c> Video is not re-encoded. Keep the game open between passes."
     },
     "ffmpeg": {
-      "name": "FFmpeg executable (automatic or custom path)",
+      "name": "FFmpeg executable",
       "type": "string",
       "default": "ffmpeg.exe",
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "FFmpeg turns captured frames into a video and combines it with audio.\n\nPlace ffmpeg.exe next to GeometryDash.exe, add it to PATH, or enter its full path here.\n\n<cy>Install FFmpeg separately.</c> The mod does not download it."
     },
     "open-menu": {
       "name": "Open Showcase Studio",
@@ -96,69 +106,74 @@
       "category": "universal",
       "default": "F8",
       "allow-in-text-inputs": false,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Open the recording menu.\n\n<cf>Default: F8</c>\n\nChange this key if another mod already uses it."
     },
     "pbo": {
       "name": "Performance mode (PBO)",
       "type": "bool",
       "default": false,
       "requires-restart": false,
-      "description": "Asynchronous triple buffering; disable if captures have graphical issues."
+      "description": "<cg>Faster frame readback</c> using three GPU buffers. This can reduce waiting for the GPU and speed up rendering.\n\n<cy>Turn it off</c> if the video has graphical issues. PBO is automatically disabled during active multi-sample Motion Blur."
     },
     "supersample": {
-      "name": "Supersampling (0=1x, 1=1.5x, 2=2x)",
+      "name": "Supersampling (SSAA)",
       "type": "int",
       "default": 0,
       "requires-restart": false,
       "min": 0,
-      "max": 2
+      "max": 2,
+      "description": "Render larger than the final video, then scale it down for smoother edges.\n\n- **0:** 1x (off)\n- **1:** 1.5x\n- **2:** 2x\n\n<cy>Higher values need more GPU memory.</c> Only available in Offscreen mode."
     },
     "nvenc-preset": {
-      "name": "NVENC preset (1=fastest, 7=slowest)",
+      "name": "NVENC speed / quality preset",
       "type": "int",
       "default": 6,
       "requires-restart": false,
       "min": 1,
-      "max": 7
+      "max": 7,
+      "description": "Choose the NVIDIA encoder's speed and quality trade-off.\n\n<cf>P1:</c> prioritize speed. <cg>P7:</c> prioritize quality. P6 is the default.\n\nOnly affects NVENC encoders."
     },
     "show-progress": {
-      "name": "Show recording statistics outside captured video",
+      "name": "Show recording progress",
       "type": "bool",
       "default": true,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "See recording progress, elapsed time and render FPS in the game.\n\n<cg>The indicator does not appear in the recorded video.</c>"
     },
     "output-dir": {
-      "name": "Output folder (blank = default)",
+      "name": "Recording folder",
       "type": "string",
       "default": "",
       "requires-restart": false,
-      "description": "Absolute path, or relative to Showcase Studio's save folder. Subfolders use the level name."
+      "description": "Choose where Showcase Studio saves your videos, audio and logs.\n\nLeave blank for the default captures folder. Absolute paths and paths relative to the mod's save folder are supported.\n\nUse <cf>Tools > Open folder</c> to find your files."
     },
     "audio-offset-ms": {
-      "name": "Manual merge audio offset (milliseconds)",
+      "name": "Audio offset (ms)",
       "type": "int",
       "default": 0,
       "requires-restart": false,
       "min": -10000,
       "max": 10000,
-      "description": "Positive delays audio; negative advances audio. Only applied to manual merge."
+      "description": "Fine-tune sound synchronization if the audio is ahead or behind.\n\n- <cg>Positive:</c> delay audio.\n- <cf>Negative:</c> move audio earlier.\n\nOnly applies to **Merge last** in Tools."
     },
     "bitrate-mbps": {
-      "name": "Target video bitrate Mbps (0 = CQ / CRF)",
+      "name": "Video bitrate (Mbps)",
       "type": "int",
       "default": 0,
       "requires-restart": false,
       "min": 0,
-      "max": 500
+      "max": 500,
+      "description": "Set a target bitrate for lossy video encoding.\n\n<cg>0:</c> use CQ / CRF instead.\n\nHigher values can improve quality but increase file size. Ignored by FFV1."
     },
     "motion-samples": {
-      "name": "Experimental Motion Blur (0=off, 1=2x, 2=4x, 3=8x, 4=16x)",
+      "name": "Motion Blur samples",
       "type": "int",
       "default": 0,
       "requires-restart": false,
       "min": 0,
       "max": 4,
-      "description": "Uses intermediate game updates. Verify macro sync; PBO is disabled while active."
+      "description": "Blend several moments into one frame for smoother movement.\n\n- **0:** Off\n- **1–4:** 2x, 4x, 8x, 16x samples\n\n<cy>Experimental:</c> More samples take longer to render and may affect macro sync. Active multi-sample blur disables PBO."
     },
     "motion-shutter": {
       "name": "Motion Blur shutter (%)",
@@ -166,84 +181,102 @@
       "default": 100,
       "requires-restart": false,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "description": "Controls how much of each frame's time is used for motion blur.\n\n**0%** disables blur; **100%** uses all configured samples.\n\n<cf>Lower values</c> produce a shorter blur trail."
     },
     "music-volume": {
-      "name": "Capture music volume (%)",
+      "name": "Music volume (%)",
       "type": "int",
       "default": 100,
       "requires-restart": false,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "description": "Choose the music level for the audio recording.\n\n**0%** mutes music; **100%** uses full volume. Your previous game volume is restored afterwards."
     },
     "effects-volume": {
-      "name": "Capture sound effects volume (%)",
+      "name": "Sound effects volume (%)",
       "type": "int",
       "default": 100,
       "requires-restart": false,
       "min": 0,
-      "max": 100
+      "max": 100,
+      "description": "Choose the sound effects level for the audio recording.\n\n**0%** mutes effects; **100%** uses full volume. Your previous game volume is restored afterwards."
     },
     "skip-preview": {
-      "name": "Experimental: suppress duplicate on-screen level rendering",
+      "name": "Hide live preview",
       "type": "bool",
       "default": false,
       "requires-restart": false,
-      "description": "Turn off if shaders or other mods behave unexpectedly."
+      "description": "<cg>Render only the video, not the live gameplay preview.</c> Offscreen normally draws the level twice. Hiding the preview can speed up recording without reducing video quality.\n\nThe macro and game simulation keep running, but the live level image may disappear.\n\n<cy>Experimental:</c> Turn off if shaders or other mods misbehave. No effect in Shader safe mode."
     },
     "auto-arm-audio": {
-      "name": "Arm audio automatically after successful video",
+      "name": "Prepare audio after video",
       "type": "bool",
       "default": false,
       "requires-restart": false,
-      "description": "Restart the same level with the same macro at normal speed to begin the audio pass."
+      "description": "Automatically get the audio recorder ready after a successful video.\n\n<cf>Restart the same level with the same macro at normal speed.</c> Audio recording begins on restart."
     },
     "preset-name-1": {
-      "name": "User preset 1 name",
+      "name": "Preset 1 name",
       "type": "string",
       "default": "Slot 1",
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Give this saved preset a recognizable name, such as YouTube 1440p. Save its settings in Tools."
     },
     "preset-name-2": {
-      "name": "User preset 2 name",
+      "name": "Preset 2 name",
       "type": "string",
       "default": "Slot 2",
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Give this saved preset a recognizable name, such as 4K Showcase. Save its settings in Tools."
     },
     "preset-name-3": {
-      "name": "User preset 3 name",
+      "name": "Preset 3 name",
       "type": "string",
       "default": "Slot 3",
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Give this saved preset a recognizable name, such as Lossless. Save its settings in Tools."
     },
     "shader-safe": {
-      "name": "Shader-safe native capture",
+      "name": "Shader-safe capture",
       "type": "bool",
       "default": true,
       "requires-restart": false,
-      "description": "Capture the original game-layer framebuffer before overlays. Output is scaled from the game resolution; SSAA and skip preview are inactive. Disable for experimental offscreen rendering."
+      "description": "<cg>On:</c> Capture the original game image, which helps preserve shader effects. Scale it to your chosen output size.\n\n<cf>Off:</c> Render at the requested resolution (Offscreen), with SSAA available.\n\nSSAA and Hide live preview are unavailable in Shader safe mode."
     },
     "continue-unfocused": {
-      "name": "Continue video capture when unfocused",
+      "name": "Keep recording when unfocused",
       "type": "bool",
       "default": true,
       "requires-restart": false,
-      "description": "Suppress focus-loss auto-pause during video capture. Manual pause still works; minimizing a native framebuffer is not guaranteed."
+      "description": "Keep video recording while switching windows with Alt+Tab.\n\n<cg>Esc still pauses recording normally.</c> Fully minimizing the game may not work with native capture."
     },
     "encoder-preflight": {
-      "name": "Check FFmpeg encoder before recording",
+      "name": "Check encoder before recording",
       "type": "bool",
       "default": true,
       "requires-restart": false,
-      "description": "Encode one synthetic frame at the selected resolution before a video pass."
+      "description": "Test your chosen encoder with a single frame before recording.\n\n<cg>Recommended:</c> catches unsupported resolutions, missing encoders and driver problems before a long recording."
     },
     "stop-capture": {
-      "name": "Stop Showcase Studio capture",
+      "name": "Stop recording",
       "type": "keybind",
       "category": "universal",
       "default": "F9",
       "allow-in-text-inputs": false,
-      "requires-restart": false
+      "requires-restart": false,
+      "description": "Stop an active recording or cancel one waiting for the next restart.\n\n<cf>Default: F9</c>\n\nExisting files are retained. Interrupted captures are not automatically merged."
     }
+  },
+  "tags": [
+    "utility",
+    "offline"
+  ],
+  "links": {
+    "source": "https://github.com/Leenati/Showcase-Studio"
+  },
+  "issues": {
+    "info": "Report a problem and include capture-report.txt and relevant FFmpeg logs (remove private paths).",
+    "url": "https://github.com/Leenati/Showcase-Studio/issues"
   }
 }

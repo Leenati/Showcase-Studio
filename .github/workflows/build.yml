@@ -1,13 +1,30 @@
-name: Build Showcase Studio (GD 2.2081)
+name: Build Showcase Studio (GD 2.2081 and 2.2091)
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a stable GitHub Release (main only)
+        type: boolean
+        default: false
   push:
     branches: [main, develop]
+    paths-ignore:
+      - 'README.md'
+      - 'README.ru.md'
+      - 'docs/**'
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gd: '2.2081'
+            sdk: v5.10.1
+          - gd: '2.2091'
+            sdk: v6.1.0
     steps:
       - uses: actions/checkout@v4
       - name: Configure portable core tests
@@ -16,13 +33,56 @@ jobs:
         run: cmake --build core-build --config Release
       - name: Run portable core tests
         run: ctest --test-dir core-build -C Release --output-on-failure
+      - name: Prepare target manifest
+        shell: pwsh
+        env:
+          TARGET_GD: ${{ matrix.gd }}
+          TARGET_SDK: ${{ matrix.sdk }}
+        run: |
+          $mod = Get-Content mod.json -Raw | ConvertFrom-Json
+          $mod.gd.win = $env:TARGET_GD
+          $mod.geode = $env:TARGET_SDK.TrimStart('v')
+          $mod | ConvertTo-Json -Depth 100 | Set-Content mod.json -Encoding utf8
       - uses: geode-sdk/build-geode-mod@main
         id: geode
         with:
           target: Win64
-          sdk: v5.10.1
+          sdk: ${{ matrix.sdk }}
       - uses: actions/upload-artifact@v4
         with:
-          name: showcase-studio-win64
+          name: showcase-studio-win64-gd${{ matrix.gd }}
           path: ${{ steps.geode.outputs.build-output }}
           if-no-files-found: error
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: showcase-studio-win64-gd*
+          path: release-artifacts
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.version' mod.json)"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mod_id="$(jq -er '.id' mod.json)"
+          [[ "$mod_id" =~ ^[a-z0-9_-]+\.[a-z0-9_-]+$ ]]
+          notes="docs/releases/$version.md"
+          test -s "$notes"
+          files=()
+          for gd in 2.2081 2.2091; do
+            mapfile -d '' found < <(find "release-artifacts/showcase-studio-win64-gd$gd" -type f -name '*.geode' -print0)
+            [[ "${#found[@]}" == 1 ]]
+            dest="$mod_id-gd$gd.geode"
+            cp "${found[0]}" "$dest"
+            files+=("$dest")
+          done
+          gh release create "$version" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Showcase Studio $version" --notes-file "$notes"
